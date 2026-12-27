@@ -15,9 +15,12 @@ const DEFAULTS = {
   max_losses: 2, // in a row, then no more today
   min_rr: 1.5, // reward for each rupee of risk, after charges
   max_cost_share: 0.25, // charges and slippage as a share of the money at risk
+  exit_mode: 'percent', // stocks: sell at profit_pct or loss_pct from the entry price; 'plan': at the setup's own target or stop
+  profit_pct: 3,
+  loss_pct: 1.5,
 };
 /** What the Settings form accepts: [lowest, highest]. */
-const LIMITS = { capital: [1000, 10000000], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5] };
+const LIMITS = { capital: [1000, 10000000], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
 const SLIPPAGE = { stock: 0.0003, option: 0.005 }; // on each side, on top of the spread
 const MAX_SPREAD = { stock: 0.0015, option: 0.015 };
 const MAX_QUOTE_AGE = 15000; // since we received it
@@ -34,6 +37,24 @@ function outcome(kind, dir, qty, entry, stop, target, day) {
     return r2(sell - buy - charges(kind, buy, sell, day).total);
   };
   return { loss: -net(stop), gain: net(target) };
+}
+
+/** The user's own margins as prices, counted from `entry`. An index option keeps the exits of its setup. */
+function withMargins(t, cfg, entry = t.entry) {
+  if (cfg.exit_mode !== 'percent' || t.kind !== 'stock') return t;
+  return { ...t, stop: r2(entry * (1 - (t.dir * cfg.loss_pct) / 100)), target: r2(entry * (1 + (t.dir * cfg.profit_pct) / 100)) };
+}
+
+/** What the margins mean on a ₹1,000 stock with this account, and why they could never pass the gate, if so. */
+function marginExample(cfg, day) {
+  const t = withMargins({ kind: 'stock', dir: 1, entry: 1000, lot: 1 }, { ...cfg, exit_mode: 'percent' });
+  const { qty } = size(t, { equity: cfg.capital, cash: cfg.capital, cfg, day });
+  const { loss, gain } = outcome('stock', 1, qty || 1, t.entry, t.stop, t.target, day);
+  const rr = r2(gain / loss);
+  const cost = (loss - (t.entry - t.stop) * (qty || 1)) / loss;
+  const problem = rr < cfg.min_rr ? `After charges, a ${cfg.profit_pct}% profit is only ${Math.max(0, rr)}× a ${cfg.loss_pct}% loss, and your limit asks for ${cfg.min_rr}×, so no trade would ever pass. Raise the profit, lower the loss, or lower that limit.`
+    : cost > cfg.max_cost_share ? `Charges would eat ${Math.round(cost * 100)}% of a ${cfg.loss_pct}% loss, over your limit of ${Math.round(cfg.max_cost_share * 100)}%, so no trade would ever pass. Use a larger loss margin.` : null;
+  return { qty, value: r2(qty * t.entry), gain, loss, rr, problem };
 }
 
 /**
@@ -100,4 +121,4 @@ function evaluate(t, s, quote) {
   return { approved: checks.every(c => c.ok), qty, entry, risk: o.loss, reward: o.gain, rr, checks };
 }
 
-module.exports = { DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome };
+module.exports = { DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

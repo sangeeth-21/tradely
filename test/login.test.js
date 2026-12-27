@@ -67,7 +67,7 @@ test('login: wrong passwords are refused, then blocked for 15 minutes, without l
   assert.equal((await from('1.1.1.1', 'other', 'correct horse')).status, 401);
   const page = await (await from('1.1.1.1', '"><script>', 'nope')).text();
   assert.match(page, /Wrong username or password/);
-  assert.ok(!page.includes('<script>'));
+  assert.ok(!page.includes('"><script>'), 'what was typed is escaped');
   const rest = await Promise.all(Array.from({ length: 8 }, () => from('1.1.1.1', 'admin', 'nope')));
   assert.equal(rest.filter(r => r.status === 401).length, 3, 'tries sent together count too');
   assert.equal((await from('1.1.1.1', 'admin', 'correct horse')).status, 429);

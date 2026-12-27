@@ -15,8 +15,8 @@
   const RULE = { breakout: 'Opening breakout', zone: 'Order-block zone' };
 
   page.innerHTML = `<div class="head"><div><h1>AI Trader <span class="tag a" style="vertical-align:middle">Paper money</span></h1><p class="muted" id="activity">Loading…</p></div>
-      <div class="tools"><button class="btn" id="stop"></button><button class="btn main" id="power"></button></div></div>
-    <div id="notice"></div><div class="stats" id="stats"></div>
+      <div class="tools"><button class="btn" id="stop"></button></div></div>
+    <div id="notice"></div><div id="hero"></div><div class="stats" id="stats"></div>
     <div class="tools" style="margin-bottom:16px"><span class="seg scrollseg" id="tabs" role="group" aria-label="Section">${TABS.map(([v, t]) => `<button type="button" value="${v}">${t}</button>`).join('')}</span></div>
     <div id="view" class="stack"></div>`;
   const $ = id => document.getElementById(id);
@@ -38,8 +38,6 @@
   function head() {
     const { account: a, stats: t, accounts: c } = s;
     $('activity').textContent = s.enabled || s.blocked ? s.activity : 'Switched off. Turn it on to let Claude trade with paper money.';
-    $('power').textContent = s.enabled ? 'Turn off' : 'Turn on';
-    $('power').className = `btn${s.enabled ? '' : ' main'}`;
     $('stop').textContent = s.killed ? 'Release emergency stop' : 'Emergency stop';
     $('stop').classList.toggle('danger', !s.killed);
     const box = (text, extra = '', cls = '') => `<div class="banner ${cls}"><span>${text}</span>${extra}</div>`;
@@ -51,8 +49,8 @@
       s.claude_error && box(`<b>Claude did not answer last time.</b> ${esc(s.claude_error)}`, '', 'bad'),
     ].filter(Boolean).join('');
     $('stats').innerHTML = [
-      ['Paper balance', rs(a.equity)], ['Today', pl(a.day)], ['Total result', pl(Math.round((a.equity - a.capital) * 100) / 100)],
-      ['Win rate', t.win_rate === null ? '—' : `${t.win_rate}%`], ['Finished trades', t.closed], ['Zerodha funds', c.zerodha.funds ? rs(c.zerodha.funds.net) : '—'],
+      ['Total result', pl(Math.round((a.equity - a.capital) * 100) / 100)],
+      ['Win rate', t.win_rate === null ? '—' : `${t.win_rate}%`], ['Finished trades', t.closed], ['Charges paid', rs(t.charges)], ['Trades today', `${a.trades_today} of ${s.settings.max_trades}`],
     ].map(([k, v]) => `<div class="panel"><span class="muted">${k}</span><b>${v}</b></div>`).join('');
   }
 
@@ -108,8 +106,8 @@
         <p style="font-size:15px"><b>₹10,000 would have become ₹${inr(main.all.equity, 0)}</b> after charges, over ${main.all.n} trades. ${up ? 'The last, untouched part also made money, but the sample is small.' : 'The rules lost money, so do not use them with real money.'}</p>
         <p class="muted" style="margin-top:8px">Taken one by one, ${inr(t.every.n, 0)} setups made ${t.every.grossR}× the risk before charges and slippage, and ${t.every.avgR}× after them. Charges are the main problem at this account size.</p>
         <div style="margin-top:14px">${curve(t.curve.map(p => ({ value: 10000 + p.value })), 10000, 'Tested balance')}</div>
-        <div class="scroll"><table class="t"><thead><tr><th></th><th colspan="2">First half</th><th colspan="2">Next quarter</th><th colspan="2">Last quarter</th><th>All</th><th>Won</th><th>Deepest fall</th><th>Charges and slippage</th></tr></thead><tbody>${[...t.rows, t.baseline].map(r => `<tr class="${r === main ? 'rec' : ''}"><td><b>${esc(r.name)}</b></td>${cell(r.train)}${cell(r.validation)}${cell(r.test)}<td>${pl(r.all.net)}</td><td>${r.all.win ?? '—'}%</td><td>${r.all.drawdown}%</td><td>${rs(r.all.cost)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="note">Each pair is the number of trades and the result. The highlighted rules are the ones running now. Claude’s own choice and the index options are not in this test: past option prices are not available, and Claude may already know past days. Only the paper record from now on can show whether Claude helps. Repeat with <code>npm run backtest:radar</code>, then <code>npm run backtest:agent</code>.</p></section>`;
+        <div class="scroll"><table class="t"><thead><tr><th></th><th colspan="2">First half</th><th colspan="2">Next quarter</th><th colspan="2">Last quarter</th><th>All</th><th>Won</th><th>Deepest fall</th><th>Charges and slippage</th></tr></thead><tbody>${[...t.rows, ...(t.margins || []), t.baseline].map(r => `<tr class="${r === main ? 'rec' : ''}"><td><b>${esc(r.name)}</b></td>${cell(r.train)}${cell(r.validation)}${cell(r.test)}<td>${pl(r.all.net)}</td><td>${r.all.win ?? '—'}%</td><td>${r.all.drawdown}%</td><td>${rs(r.all.cost)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="note">Each pair is the number of trades and the result. The highlighted rules find the trades. The “Sell at” rows use the same trades with your kind of margins. Claude’s own choice and the index options are not in this test: past option prices are not available, and Claude may already know past days. Only the paper record from now on can show whether Claude helps. Repeat with <code>npm run backtest:radar</code>, then <code>npm run backtest:agent</code>.</p></section>`;
     },
 
     async settings() {
@@ -117,12 +115,12 @@
       const R = s.ranges;
       const num = (k, label, step = 1) => `<label>${label}<input name="${k}" type="number" step="${step}" min="${R[k]?.[0] ?? 0}" max="${R[k]?.[1] ?? 100}" value="${c[k]}" required inputmode="decimal"></label>`;
       return `<section class="panel"><header><h2>Settings</h2></header><form class="form" id="form">
-        ${num('capital', 'Starting paper balance ₹')}${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}${num('min_confidence', 'Least confidence from Claude')}
+        ${num('capital', 'Starting paper balance ₹')}${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
         <label>Claude model<select name="model">${Object.entries(s.models).map(([k, v]) => `<option value="${k}"${k === c.model ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
         <label class="wide checkline"><input type="checkbox" name="stocks"${c.stocks ? ' checked' : ''}> F&amp;O stocks, bought or sold short during the day, without leverage</label>
         <label class="wide checkline"><input type="checkbox" name="options"${c.options ? ' checked' : ''}> NIFTY and BANKNIFTY options, buying only. One lot rarely fits a small balance, and is refused when it does not.</label>
         <div class="wide row"><button class="btn main">Save</button></div></form>
-        <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. It answers at most 40 short requests a day. It receives market numbers only: no Zerodha login, no keys, and no way to place an order.</p></section>`;
+        <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. For trades it answers at most 80 short requests a day and receives market numbers only. The chat answers up to 60 messages a day and also sees your balances and trades, so it can answer about them. Claude never gets your Zerodha login or keys, and has no way to place an order.</p></section>`;
     },
   };
   const NAMES = { ENTRY: 'Opened', EXIT: 'Closed', SKIP: 'No trade', REFUSED: 'Refused', ORDER: 'Order', CLAUDE: 'Claude', REPORT: 'Day review', SETTINGS: 'Setting', RESTART: 'Restart', FEED: 'Prices', ERROR: 'Error' };
@@ -168,7 +166,7 @@
     load(true);
   };
   seg($('tabs'), tab, go);
-  $('power').addEventListener('click', () => act(() => api('/api/agent/enabled', 'POST', { on: !s.enabled }), s.enabled ? 'Agent is off.' : 'Agent is on, with paper money.'));
+  window.TraderHero.mount($('hero'), { onChange: () => load(true) });
   $('stop').addEventListener('click', () => act(() => api('/api/agent/stop', 'POST', { on: !s.killed }), s.killed ? 'Emergency stop released.' : 'Stopped. No new trades will open.'));
   $('view').addEventListener('click', ev => {
     const { id } = ev.target;
@@ -189,6 +187,6 @@
   });
   addEventListener('hashchange', () => { if (TABS.some(t => `#${t[0]}` === location.hash)) go(location.hash.slice(1)); });
   load(true);
-  try { new EventSource('/api/events').addEventListener('agent', () => document.hidden || load()); } catch { /* the timer covers it */ }
+  try { new EventSource('/api/events').addEventListener('agent', () => document.hidden || (load(), dispatchEvent(new Event('tradely:agent')))); } catch { /* the timer covers it */ }
   setInterval(() => document.hidden || load(), 15000);
 })();

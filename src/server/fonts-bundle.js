@@ -4,6 +4,12 @@ const path = require('path');
 const NODE_MODULES_DIR = path.resolve(__dirname, '../../node_modules');
 
 const FONT_SPECS = [
+  // every subset: the browser loads latin-ext only for the ₹ sign
+  ['figtree', '400.css'],
+  ['figtree', '500.css'],
+  ['figtree', '600.css'],
+  ['figtree', '700.css'],
+  ['figtree', '800.css'],
   ['space-grotesk', 'latin-600.css'],
   ['space-grotesk', 'latin-700.css'],
   ['inter-tight', 'latin-400.css'],

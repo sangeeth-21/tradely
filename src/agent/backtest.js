@@ -6,7 +6,7 @@
  * A candle that touches both stop and target counts as a stop. Claude's choice is not part of the replay.
  */
 const { findSignals, minuteOf, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { size, outcome, SLIPPAGE, DEFAULTS } = require('./risk');
+const { size, outcome, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
 const { charges, r2 } = require('./fees');
 const { dayNo, dayStr } = require('../radar/sessions');
 
@@ -48,9 +48,14 @@ function replayStock(symbol, candles, opts) {
         if (s.dir * (entry - s.stop) <= 0 || s.dir * (s.target - entry) <= 0 || s.dir * (entry - s.reference) > 0.3 * risk) continue;
         seen.add(once);
         const rest = bars.slice(k + 1);
+        const margins = (opts?.margins || []).map(m => {
+          const x = withMargins({ kind: 'stock', dir: s.dir, entry }, { exit_mode: 'percent', ...m });
+          return { stop: x.stop, target: x.target, exit: follow(s.dir, entry, x.stop, x.target, rest) };
+        });
         out.push({
           symbol, day: dayStr(bars[k].t), t: bars[k + 1].t, strategy: s.strategy, score: s.score, dir: s.dir, entry, stop: s.stop, target: s.target,
           exit: follow(s.dir, entry, s.stop, s.target, rest),
+          margins,
           flipped: follow(-s.dir, entry, 2 * entry - s.stop, 2 * entry - s.target, rest),
         });
       }

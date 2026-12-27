@@ -4,27 +4,29 @@
  * The Claude trader, on paper. Every finished 5-minute candle:
  *   signals.js finds setups -> risk.js drops what may not trade -> Claude picks one or none ->
  *   a fresh quote and the whole risk gate again -> the paper broker fills it.
- * Stops, targets and the 15:15 exit run every 5 seconds in plain code and never wait for Claude.
+ * Stops, targets and the 15:15 exit run every 2 seconds in plain code and never wait for Claude.
  * There is no live broker: nothing in this app can send an order to Zerodha.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
 const { findSignals, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { evaluate, DEFAULTS, LIMITS, SLIPPAGE } = require('./risk');
+const { evaluate, withMargins, marginExample, DEFAULTS, LIMITS, SLIPPAGE } = require('./risk');
 const { readQuote, fill, fillExit, result, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
 const { r2 } = require('./fees');
+const { AgentChat } = require('./chat');
 const claude = require('./claude');
 const { ClaudeLogin } = require('./claude-login');
 const { Skills } = require('../skills');
 
 const SETTINGS = { enabled: false, killed: false, stocks: true, options: true, model: 'claude-opus-5-6', min_confidence: 60, skills: [], ...DEFAULTS };
 const TICK_MS = 5000;
+const WATCH_MS = 2000; // while a position is open
 const FLAT_BY = 15 * 60 + 15;
 const CANDLE_WAIT = 12; // seconds after a candle closes, so its last price (quotes come every 10) is in
 const MAX_SENT = 5; // setups shown to Claude at once
-const MAX_CALLS = 40; // Claude requests a day
+const MAX_CALLS = 80; // Claude requests a day: every candle of a session can have one
 const REVIEW_MS = 15 * 60000; // Claude looks at an open position this often
 const LATENCY_MS = 1000;
 const PENDING = 'REQUESTED';
@@ -69,6 +71,7 @@ class TradingAgent {
     this.reviewAt = 0;
     this.quoteFailures = 0;
     this.activity = 'Starting';
+    this.chat = new AgentChat(this);
   }
 
   now() {
@@ -86,8 +89,12 @@ class TradingAgent {
   start() {
     this.reconcile();
     this.refreshAccounts();
-    const run = () => this.tick().catch(err => this.fault(err));
-    this.timer = setInterval(run, TICK_MS);
+    const run = () => {
+      if (Date.now() - (this.tickedAt || 0) < TICK_MS - 100 && !this.store.open().length) return;
+      this.tickedAt = Date.now();
+      this.tick().catch(err => this.fault(err));
+    };
+    this.timer = setInterval(run, WATCH_MS);
     this.timer.unref?.();
   }
 
@@ -128,7 +135,7 @@ class TradingAgent {
     } finally {
       this.busy = false;
     }
-    if (Date.now() - (this.accountsAt || 0) > (this.funds && this.claudeAccount?.ok ? 10 : 1) * 60000) this.refreshAccounts().catch(() => {});
+    if (Date.now() - (this.accountsAt || 0) > (this.claudeAccount?.ok ? 5 : 1) * 60000) this.refreshAccounts().catch(() => {});
     if (this.thinking) return;
     this.thinking = true; // Claude can take seconds; the stops above keep running meanwhile
     this.think().catch(err => this.fault(err)).finally(() => (this.thinking = false));
@@ -318,7 +325,8 @@ class TradingAgent {
   async scan(s, bar) {
     const found = await this.findTrades(bar);
     const passed = [];
-    for (const t of found) {
+    for (const setup of found) {
+      const t = withMargins(setup, this.settings);
       const r = evaluate(t, s, null);
       this.store.risk(t, 'FIRST', null, r);
       if (r.approved) passed.push({ t, r });
@@ -395,9 +403,10 @@ class TradingAgent {
   }
 
   /** The gate again on a fresh quote, with the state as it is NOW: the stop button may have been pressed meanwhile. */
-  async enter(t, decision) {
-    const q = await this.quote(t.key).catch(() => null);
-    if (!q) return void this.store.event('SKIP', `${t.label}: no fresh price, so no order was sent`);
+  async enter(chosen, decision) {
+    const q = await this.quote(chosen.key).catch(() => null);
+    if (!q) return void this.store.event('SKIP', `${chosen.label}: no fresh price, so no order was sent`);
+    const t = withMargins(chosen, this.settings, (chosen.dir > 0 ? q.ask : q.bid) || chosen.entry);
     const r = evaluate(t, this.riskState(), q);
     const riskId = this.store.risk(t, 'FINAL', q, r);
     if (!r.approved) return void this.store.event('REFUSED', `${t.label}: ${r.checks.filter(c => !c.ok).map(c => `${c.name.toLowerCase()} (${c.detail})`).join('; ')}`, { risk: riskId });
@@ -421,6 +430,7 @@ class TradingAgent {
       this.store.event('ORDER', `${t.label}: order not filled. ${note}.`, { order: id });
       return null;
     }
+    ({ stop: t.stop, target: t.target } = withMargins(t, this.settings, f.price)); // the margins count from the price really paid
     const tradeId = this.store.insert('agent_trades', {
       signal_id: t.id, risk_id: riskId, decision_id: decision.id, symbol: t.symbol, kind: t.kind, key: t.key, label: t.label, strategy: t.strategy, version: t.version, dir: t.dir, qty: f.filled, entry: f.price,
       stop: t.stop, target: t.target, risk: r.risk, day: this.clock().day, opened_at: this.now(), status: 'OPEN', last: q.last, last_at: this.now(), why: decision.output.reason, confidence: decision.output.confidence,
@@ -470,7 +480,7 @@ class TradingAgent {
       account: { capital: this.settings.capital, equity: a.equity, cash: a.cash, realised: a.realised, unrealised: a.unrealised, day: a.dayPnl, week: a.weekPnl, trades_today: a.tradesToday, losses_in_row: a.lossesInRow },
       stats: { closed: closed.length, win_rate: closed.length ? Math.round((wins.length / closed.length) * 1000) / 10 : null, profit_factor: lost > 0 ? r2(sum(wins, 'net') / lost) : null, charges: sum(closed, 'charges'), expectancy: closed.length ? r2(a.realised / closed.length) : null, drawdown: r2(drawdown), curve },
       limits: { risk: r2((a.equity * this.settings.risk_pct) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
-      open: a.open.map(t => ({ ...t, pnl: this.unrealised(t) })), settings: this.settings, models: claude.MODELS, ranges: LIMITS,
+      open: a.open.map(t => ({ ...t, pnl: this.unrealised(t) })), settings: this.settings, margin_example: marginExample({ ...this.settings, capital: Math.max(1, a.equity) }, day), models: claude.MODELS, ranges: LIMITS,
     };
   }
 
@@ -525,6 +535,15 @@ class TradingAgent {
       next[k] = n;
     }
     for (const k of ['stocks', 'options']) if (k in body) next[k] = Boolean(body[k]);
+    if ('exit_mode' in body) {
+      if (!['percent', 'plan'].includes(body.exit_mode)) throw bad('Choose your own margins or the setup\'s own exits');
+      next.exit_mode = body.exit_mode;
+    }
+    const merged = { ...this.settings, ...next };
+    if (merged.exit_mode === 'percent' && ['exit_mode', 'profit_pct', 'loss_pct', 'min_rr', 'max_cost_share'].some(k => k in next && next[k] !== this.settings[k])) {
+      const { problem } = marginExample(merged, this.clock().day);
+      if (problem) throw bad(problem);
+    }
     if ('model' in body) {
       if (!Object.hasOwn(claude.MODELS, body.model)) throw bad('Unknown Claude model');
       next.model = body.model;
@@ -566,7 +585,6 @@ class TradingAgent {
     return this.status();
   }
 
-  /** A real question to Claude, so the user can see the account works. Never trades. */
   /** The second step of the Claude Code login: the code Claude showed. */
   async finishClaudeLogin(code) {
     await this.claudeLogin.finish(code);
@@ -576,6 +594,7 @@ class TradingAgent {
     return this.status();
   }
 
+  /** A real question to Claude, so the user can see the account works. Never trades. */
   async testClaude() {
     this.claudeAccount = await this.readAccount();
     if (!this.claudeAccount.ok) throw bad(this.claudeAccount.note);

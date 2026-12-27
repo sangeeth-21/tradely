@@ -17,7 +17,7 @@ const DAYS = 14;
 const WAIT_MS = 15 * 60000;
 const PER_VISITOR = 5; // wrong passwords in WAIT_MS
 const IN_ALL = 200; // from everyone together, so many addresses cannot share the guessing
-const OPEN = /^\/(login|api\/login|api\/health|vendor\/fonts\.css|vendor\/fonts\/.*)$/;
+const OPEN = /^\/(login|api\/login|api\/health|vendor\/fonts\.css|vendor\/fonts\/.*|favicon\.svg|favicon\.ico|apple-touch-icon\.png)$/;
 
 const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
@@ -50,46 +50,59 @@ function safeNext(value) {
   }
 }
 
+// the only script the login page may run: the policy below names it by its hash
+const EYE = `eye.onclick=function(){var p=document.getElementById('password'),on=p.type==='password';p.type=on?'text':'password';this.setAttribute('aria-pressed',on);p.focus()}`;
+const EYE_HASH = `'sha256-${sha(EYE).toString('base64')}'`;
+
 const page = ({ next, error = '', user = '' }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Log in · Tradely</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="/vendor/fonts.css">
+<title>Sign in · Tradely</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#EEF0F3">
+<link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:#F4F6F9;color:#0B1220;font:500 15px/1.5 "Inter Tight",-apple-system,"Segoe UI",sans-serif}
-main{width:100%;max-width:380px}
-.brand{display:flex;align-items:center;gap:11px;margin:0 0 22px;font-size:22px;font-weight:700}
-.brand span{display:grid;gap:4px;justify-items:center}.brand i{display:block;height:4px;border-radius:2px;width:26px;background:#0E9F63}.brand i:nth-child(2){width:17px;background:#0B1220}.brand i:nth-child(3){background:#E11D48}
-form{padding:24px;border:1px solid #DCE2EB;border-radius:14px;background:#fff}
-h1{margin:0 0 18px;font-size:19px}
-label{display:block;margin:0 0 6px;font-size:13px;font-weight:600;color:#434F63}
-input{width:100%;height:44px;margin:0 0 16px;padding:0 12px;border:1px solid #B8C2D0;border-radius:9px;background:#F8FAFC;color:inherit;font:500 16px "Inter Tight",sans-serif}
-button{width:100%;height:46px;border:0;border-radius:9px;background:#0B1220;color:#fff;font:600 15px "Inter Tight",sans-serif;cursor:pointer}
-button:hover{background:#1E293B}
-input:focus-visible,button:focus-visible{outline:3px solid #2563EB;outline-offset:2px}
-.error{margin:0 0 16px;padding:10px 12px;border-radius:9px;background:#FEF2F4;color:#A3122F;font-size:14px}
-.note{margin:16px 4px 0;font-size:13px;color:#56647A}
+body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:32px 14px;background:radial-gradient(circle at 12% 6%,#fff 0 90px,transparent 91px),radial-gradient(circle at 12% 6%,#E7EBF0 0 170px,transparent 171px),linear-gradient(180deg,#F6F7F9,#fff);color:#0B0D12;font:500 16px/1.5 Figtree,-apple-system,"Segoe UI",sans-serif}
+main{width:100%;max-width:430px;text-align:center}
+.mark{width:64px;height:64px;filter:drop-shadow(0 10px 18px rgba(240,140,0,.3))}
+h1{margin:20px 0 10px;font-size:35px;font-weight:500;line-height:1.18;letter-spacing:-.02em}
+.sub{margin:0 auto 30px;max-width:300px;color:#5B6474}
+form{position:relative;padding:20px 6px 6px;border:1px solid #D9DEE5;border-radius:32px;background:#EFF1F4;text-align:left}
+form::before{content:"";position:absolute;top:-2px;left:50%;width:120px;height:4px;transform:translateX(-50%);border-radius:0 0 5px 5px;background:#2BB9DC;box-shadow:0 8px 20px 3px rgba(43,185,220,.5)}
+h2{margin:0 18px 16px;font-size:18px;font-weight:600}
+.field{display:flex;align-items:center;gap:12px;height:62px;margin:0 0 6px;padding:0 8px 0 20px;border:1px solid #DDE2E9;border-radius:24px;background:#fff}
+.field:focus-within{outline:2px solid #5B4DD6;outline-offset:-1px}
+.field svg{flex:none;width:24px;height:24px}
+.field input{flex:1;min-width:0;height:36px;padding:0 0 0 14px;border:0;border-left:1px solid #DDE2E9;outline:0;background:transparent;color:inherit;font:500 16px Figtree,sans-serif}
+.field input::placeholder{color:#697386}
+.eye{flex:none;width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:15px;background:#EFF1F4;color:#3E4757;cursor:pointer}
+.go{width:100%;height:60px;border:1px solid #F08C00;border-radius:99px;background:linear-gradient(180deg,#FFA51F,#FF9500);color:#1B1200;font:700 17px Figtree,sans-serif;cursor:pointer}
+.go:hover{filter:brightness(1.04)}
+button:focus-visible{outline:3px solid #5B4DD6;outline-offset:2px}
+.error{margin:0 12px 12px;padding:10px 14px;border-radius:16px;background:#FDE8EC;color:#A3122F;font-size:14px}
+.note{margin:22px 4px 0;font-size:14px;color:#5B6474}
 </style>
 </head>
 <body>
 <main>
-<p class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Tradely</p>
+<img class="mark" src="/favicon.svg" alt="Tradely">
+<h1>Sign In To Your Account</h1>
+<p class="sub">Your market pages and AI Trader in one place</p>
 <form method="post" action="/api/login">
-<h1>Log in</h1>
+<h2>Login</h2>
 ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
 <input type="hidden" name="next" value="${esc(next)}">
-<label for="user">Username</label>
-<input id="user" name="user" autocomplete="username" autocapitalize="none" spellcheck="false" required value="${esc(user)}"${user ? '' : ' autofocus'}>
-<label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required${user ? ' autofocus' : ''}>
-<button type="submit">Log in</button>
+<div class="field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.500 20c1-4 4-5.500 7.500-5.500s6.500 1.500 7.500 5.500"/></svg><input id="user" name="user" aria-label="Username" placeholder="Enter your username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="${esc(user)}"${user ? '' : ' autofocus'}></div>
+<div class="field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" aria-hidden="true"><rect x="4.500" y="10" width="15" height="10.500" rx="3"/><path d="M8 10V7.500a4 4 0 018 0V10M12 14.500v1.500"/></svg><input id="password" name="password" type="password" aria-label="Password" placeholder="Enter your password" autocomplete="current-password" required${user ? ' autofocus' : ''}><button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" aria-hidden="true"><path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+<button type="submit" class="go">Sign In</button>
 </form>
-<p class="note">You stay logged in on this device for ${DAYS} days.</p>
+<p class="note">You stay signed in on this device for ${DAYS} days.</p>
+<script>${EYE}</script>
 </main>
 </body>
 </html>`;
@@ -109,7 +122,7 @@ function mountLogin(app, login, { secure = false, now = Date.now } = {}) {
     return Boolean(until) && Number(until) > now() && same(mac, sign(until));
   };
   const show = (res, status, view) => res.status(status).set({
-    'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': `default-src 'none'; script-src ${EYE_HASH}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   }).type('html').send(page(view));
 
   let wrong = []; // { who, at }

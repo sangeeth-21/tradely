@@ -11,17 +11,15 @@
   box.setAttribute('role', 'status');
   box.innerHTML =
     '<style>' +
-    '#splash{position:fixed;inset:0;z-index:9999;display:grid;place-content:center;justify-items:center;gap:18px;background:#04060A;color:#EEF3FA;font:500 14px/1.5 "Inter Tight",system-ui,sans-serif;text-align:center;transition:opacity .25s}' +
-    ':root[data-theme="light"] #splash{background:#F4F6F9;color:#0B1220}' +
+    '#splash{position:fixed;inset:0;z-index:9999;display:grid;place-content:center;justify-items:center;gap:18px;background:#04060A;color:#EEF3FA;font:500 14px/1.5 Figtree,"Inter Tight",system-ui,sans-serif;text-align:center;transition:opacity .25s}' +
+    ':root[data-theme="light"] #splash{background:linear-gradient(180deg,#DDF4EB,#F4FAF7 55%,#fff);color:#0B0D12}' +
     '#splash.bye{opacity:0;pointer-events:none}' +
     '#splash b{font-size:30px;font-weight:700;letter-spacing:.01em}' +
     '#splash p{margin:0;max-width:min(420px,84vw);opacity:.75}' +
-    '#splash span{display:grid;gap:7px;justify-items:center}' +
-    '#splash i{display:block;height:6px;border-radius:3px;animation:splash 1s ease-in-out infinite alternate}' +
-    '#splash i:nth-child(1){width:46px;background:#19E58C}#splash i:nth-child(2){width:32px;background:currentColor;animation-delay:.15s}#splash i:nth-child(3){width:46px;background:#FF3B5C;animation-delay:.3s}' +
-    '@keyframes splash{to{transform:scaleX(.55)}}' +
-    '@media (prefers-reduced-motion:reduce){#splash i{animation:none}}' +
-    '</style><span aria-hidden="true"><i></i><i></i><i></i></span><b>Tradely</b><p>Loading the market…</p>';
+    '#splash img{width:84px;height:84px;filter:drop-shadow(0 12px 22px rgba(240,140,0,.35));animation:splash 1s ease-in-out infinite alternate}' +
+    '@keyframes splash{to{transform:translateY(-8px)}}' +
+    '@media (prefers-reduced-motion:reduce){#splash img{animation:none}}' +
+    '</style><img src="/favicon.svg" alt=""><b>Tradely</b><p>Loading the market…</p>';
   document.documentElement.appendChild(box);
   var started = Date.now();
 

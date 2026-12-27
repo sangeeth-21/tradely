@@ -14,6 +14,9 @@ function mountAgent(app, agent) {
   app.get('/api/agent/history', wrap(() => ({ trades: agent.history() })));
   app.get('/api/agent/log', wrap(() => agent.log()));
   app.get('/api/agent/backtest', wrap(() => agent.backtest()));
+  app.get('/api/agent/chat', wrap(() => ({ messages: agent.chat.messages(), busy: Boolean(agent.chat.busy) })));
+  app.post('/api/agent/chat', wrap(req => agent.chat.send(req.body?.text)));
+  app.post('/api/agent/chat/apply', wrap(req => agent.chat.apply(req.body?.id)));
   app.get('/api/agent/history.csv', (_req, res) => {
     const cols = ['id', 'day', 'label', 'kind', 'strategy', 'side', 'qty', 'entry', 'exit', 'stop', 'target', 'exit_reason', 'gross', 'charges', 'net', 'opened_at', 'closed_at', 'confidence', 'why'];
     // a leading = + - @ in text would run as a formula in a spreadsheet

@@ -8,9 +8,10 @@
   page.innerHTML = `
     <div class="head">
       <div><h1 id="hello">Home</h1><p class="muted" id="date"></p></div>
-      <a class="btn main" href="/app/orderblock">Open Order Block</a>
+      <a class="btn" href="/app/orderblock">Open Order Block</a>
     </div>
     <div id="notice"></div>
+    <div id="hero"></div>
     <div class="home">
       <div id="main"><section class="panel empty">Loading market data…</section></div>
       <div class="side" id="side"></div>
@@ -272,10 +273,15 @@
   }
 
   greet('');
+  window.TraderHero.mount($('hero'));
   load();
   // the server pushes "state" on every price update: redraw at most every 5 seconds, and only when visible
   const refresh = () => { if (!document.hidden && Date.now() - lastLoad >= 5000) load(); };
-  try { new EventSource('/api/events').addEventListener('state', refresh); } catch { /* the timer covers it */ }
+  try {
+    const live = new EventSource('/api/events');
+    live.addEventListener('state', refresh);
+    live.addEventListener('agent', () => document.hidden || dispatchEvent(new Event('tradely:agent')));
+  } catch { /* the timer covers it */ }
   setInterval(() => { if (Date.now() - lastLoad >= 30000) refresh(); }, 5000);
   document.addEventListener('visibilitychange', refresh);
   let t;

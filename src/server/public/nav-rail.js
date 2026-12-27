@@ -13,6 +13,7 @@
     ['TRADE', '/app/paper', 'Paper', '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7m-7 4h4"/>'],
     ['ACCOUNT', '/app/settings', 'Settings', '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/>'],
   ];
+  var MAIN = ['/', '/app/board', '/app/charts', '/app/trader']; // always on the phone's bar; the rest is under More
   var ALIAS = { '/app': '/', '/app/home': '/', '/settings': '/app/settings' };
 
   function navHtml(path) {
@@ -24,7 +25,7 @@
         head = '<div class="rail-sep"></div><div class="rail-group">' + group + '</div>';
       }
       var on = path === n[1];
-      return head + '<a href="' + n[1] + '" class="rail-item' + (on ? ' active' : '') + '" data-tip="' + n[2] + '" aria-label="' + n[2] + '"' + (on ? ' aria-current="page"' : '') + '>' +
+      return head + '<a href="' + n[1] + '" class="rail-item' + (MAIN.indexOf(n[1]) < 0 ? '' : ' rail-main') + (on ? ' active' : '') + '" data-tip="' + n[2] + '" aria-label="' + n[2] + '"' + (on ? ' aria-current="page"' : '') + '>' +
         '<span class="rail-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">' + n[3] + '</svg></span>' +
         '<span class="rail-lbl">' + n[2] + '</span></a>';
     }).join('');
@@ -91,11 +92,11 @@
     aside.innerHTML =
       '<div class="rail-top">' +
         '<a href="/" class="rail-logo" title="Home">' +
-          '<span class="logo-bars" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></span>' +
+          '<img class="rail-mark" src="/favicon.svg" alt="" width="30" height="30">' +
           '<span class="rail-lbl rail-brand-lbl">Tradely</span>' +
         '</a>' +
         '<button type="button" class="rail-collapse" id="obRailToggle" title="Expand / Collapse sidebar" aria-label="Toggle sidebar">' + (expanded ? '«' : '»') + '</button>' +
-        '<nav class="rail-nav">' + navHtml(path) + '</nav>' +
+        '<nav class="rail-nav">' + navHtml(path) + '<button type="button" class="rail-item rail-more" id="obRailMore" aria-expanded="false"><span class="rail-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg></span><span class="rail-lbl">More</span></button></nav>' +
       '</div>' +
       '<div class="rail-bottom">' +
         '<div class="rail-mkt" role="status" aria-live="off"><i></i><span class="rail-lbl">NSE</span></div>' +
@@ -114,6 +115,19 @@
       document.body.classList.add('rail-ready');
     });
 
+    const more = document.getElementById('obRailMore');
+    const openMore = function (on) {
+      aside.classList.toggle('open', on);
+      more.setAttribute('aria-expanded', String(on));
+      more.querySelector('.rail-lbl').textContent = on ? 'Close' : 'More';
+    };
+    if (more) {
+      if (MAIN.indexOf(path) < 0) more.classList.add('active');
+      more.addEventListener('click', function () { openMore(!aside.classList.contains('open')); });
+      document.addEventListener('click', function (ev) { if (!aside.contains(ev.target)) openMore(false); });
+      document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') openMore(false); });
+    }
+
     const toggleBtn = document.getElementById('obRailToggle');
     if (toggleBtn) {
       toggleBtn.addEventListener('click', function () {
@@ -124,7 +138,7 @@
         } catch (_e) {
           // private mode: the choice just is not remembered
         }
-        document.documentElement.style.setProperty('--rail-w', exp ? '232px' : '54px');
+        document.documentElement.style.setProperty('--rail-w', exp ? '232px' : '66px');
       });
     }
   }

@@ -24,14 +24,14 @@ const ORDER_BLOCK_BODY = `
   </div>`;
 
 const PAGES = [
-  { paths: ['/', '/app', '/app/home'], title: 'Home', script: 'home.js' },
+  { paths: ['/', '/app', '/app/home'], title: 'Home', script: 'home.js', hero: true },
   { paths: ['/app/orderblock'], title: 'Order Block', script: 'orderblock.js', bodyClass: 'ob-page', body: ORDER_BLOCK_BODY },
   { paths: ['/app/board'], title: 'Board', script: 'board.js', radar: true },
   { paths: ['/app/mcx'], title: 'MCX', script: 'board.js', radar: true },
   { paths: ['/app/charts'], title: 'Charts', script: 'charts.js', radar: true, vendor: '/vendor/lightweight-charts.js' },
   { paths: ['/app/xray'], title: 'X-Ray', script: 'xray.js', radar: true },
   { paths: ['/app/daytrader'], title: 'Day Trader', script: 'daytrader.js', radar: true },
-  { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true },
+  { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true, hero: true },
   { paths: ['/app/skills'], title: 'Skills', script: 'skills.js', radar: true },
   { paths: ['/app/paper'], title: 'Paper', script: 'paper.js', radar: true },
   { paths: ['/app/learning'], title: 'Learning', script: 'learning.js' },
@@ -50,25 +50,29 @@ const NOT_FOUND = {
   body: '<div class="head"><div><h1>Page not found</h1><p class="muted">Nothing lives at this address. Pick a page from the menu, or go back to Home.</p></div></div><a class="btn main" href="/">Go to Home</a>',
 };
 
-function renderPage({ title, script = '', bodyClass = '', body = '', radar = false, vendor = '' }) {
+function renderPage({ title, script = '', bodyClass = '', body = '', radar = false, hero = false, vendor = '' }) {
   return `<!doctype html>
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>${title} · Tradely</title>
 <script src="/splash.js"></script>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="/vendor/fonts.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#EEF0F3">
+<link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <link rel="stylesheet" href="/theme-ob.css">
 <link rel="stylesheet" href="/static/site/site.css">
 ${radar ? '<link rel="stylesheet" href="/static/site/radar.css">\n' : ''}<link rel="stylesheet" href="/rail.css">
+<link rel="stylesheet" href="/chat.css">
 <script defer src="/market-hours.js"></script>
 <script defer src="/nav-rail.js"></script>
 <script defer src="/rail-alerts.js"></script>
+<script defer src="/chat.js"></script>
 <script defer src="/static/site/common.js"></script>
-${vendor ? `<script defer src="${vendor}"></script>\n` : ''}${radar ? '<script defer src="/static/site/radar.js"></script>\n' : ''}${script ? `<script defer src="/static/site/${script}"></script>` : ''}
+${vendor ? `<script defer src="${vendor}"></script>\n` : ''}${radar ? '<script defer src="/static/site/radar.js"></script>\n' : ''}${hero ? '<script defer src="/static/site/hero.js"></script>\n' : ''}${script ? `<script defer src="/static/site/${script}"></script>` : ''}
 </head>
 <body class="has-ob-rail site-page ${bodyClass}">
 <main id="page" class="page" data-page="${title}"><noscript>This page needs JavaScript.</noscript>${body}</main>

@@ -14,11 +14,14 @@ const { VERSION } = require('../src/agent/signals');
 const DATA = path.join(process.cwd(), 'data');
 const DIR = path.join(DATA, 'backtest-cache', '5m');
 
+// the user's own margins: sell at +profit% or -loss% from the entry price
+const MARGINS = [[3, 1.5], [3, 1], [2, 1], [4, 2], [5, 2]].map(([profit_pct, loss_pct]) => ({ profit_pct, loss_pct }));
+
 if (!isMainThread) {
   const out = [];
   for (const file of workerData) {
     const { bars } = JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8'));
-    out.push(...replayStock(file.slice(0, -5), bars.map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v })), { minScore: 0 }));
+    out.push(...replayStock(file.slice(0, -5), bars.map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v })), { minScore: 0, margins: MARGINS }));
   }
   parentPort.postMessage(out);
 } else {
@@ -47,17 +50,21 @@ async function main() {
   const brief = ({ trades, ...x }) => x;
   const rows = Object.entries(variants).map(([name, keep]) => ({ name, setups: setups.filter(keep).length, ...Object.fromEntries(Object.entries(periods).map(([p, f]) => [p, brief(replayAccount(setups.filter(s => keep(s) && f(s))))])) }));
   const used = setups.filter(variants['Both, strength 60+']);
+  const margins = MARGINS.map((m, i) => {
+    const as = used.map(s => ({ ...s, ...s.margins[i] }));
+    return { name: `Sell at +${m.profit_pct}% or −${m.loss_pct}%`, ...m, every: everySetup(as), ...Object.fromEntries(Object.entries(periods).map(([p, f]) => [p, brief(replayAccount(as.filter(f)))])) };
+  });
   const flip = Object.fromEntries(Object.entries(periods).map(([p, f]) => [p, brief(replayAccount(used.filter(f), undefined, { flip: true }))]));
   const { trades } = replayAccount(used);
   const split = key => Object.fromEntries([...new Set(trades.map(key))].sort().map(k => [k, (l => ({ n: l.length, net: Math.round(l.reduce((s, t) => s + t.net, 0)) }))(trades.filter(t => key(t) === k))]));
   let run = 0;
   const report = {
     generatedAt: Date.now(), version: VERSION, stocks: files.length, from: days[0], to: days[days.length - 1], sessions: days.length, split: { validation: a, test: b },
-    every: everySetup(used), rows, baseline: { name: 'Same moments, random direction', ...flip }, months: split(t => t.day.slice(0, 7)), exits: split(t => t.reason),
+    every: everySetup(used), rows, margins, baseline: { name: 'Same moments, random direction', ...flip }, months: split(t => t.day.slice(0, 7)), exits: split(t => t.reason),
     hours: split(t => `${String(Math.floor(((t.t + 19800) % 86400) / 3600)).padStart(2, '0')}:00`), curve: trades.map(t => ({ day: t.day, value: Math.round((run += t.net)) })),
   };
   fs.writeFileSync(path.join(DATA, 'agent-backtest.json'), JSON.stringify(report));
-  for (const r of [...rows, report.baseline]) console.log(r.name.padEnd(32), ['train', 'validation', 'test', 'all'].map(p => `${p}: n=${r[p].n} net=${r[p].net} R=${r[p].avgR} PF=${r[p].profitFactor} win=${r[p].win}% dd=${r[p].drawdown}%`).join(' | '));
+  for (const r of [...rows, ...margins, report.baseline]) console.log(r.name.padEnd(32), ['train', 'validation', 'test', 'all'].map(p => `${p}: n=${r[p].n} net=${r[p].net} R=${r[p].avgR} PF=${r[p].profitFactor} win=${r[p].win}% dd=${r[p].drawdown}%`).join(' | '));
   console.log('every setup', report.every);
   console.log(report.from, report.to, report.split, report.months, report.exits, report.hours);
 }

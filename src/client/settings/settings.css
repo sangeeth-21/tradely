@@ -6,19 +6,19 @@
 
 :root {
   color-scheme: light dark;
-  --s-bg-light: #f4f6f9;
+  --s-bg-light: #eef0f3;
   --s-bg-dark: #04060a;
   --s-panel-light: #ffffff;
   --s-panel-dark: #0a0f17;
-  --s-raised-light: #f8fafc;
+  --s-raised-light: #f5f6f8;
   --s-raised-dark: #0f1622;
-  --s-border-light: #cbd5e1;
+  --s-border-light: #dfe3ea;
   --s-border-dark: #1a2433;
-  --s-ink-light: #0b1220;
+  --s-ink-light: #0b0d12;
   --s-ink-dark: #eef3fa;
   --s-muted-light: #475569;
   --s-muted-dark: #9aa8bd;
-  --s-accent-light: #0e9f63;
+  --s-accent-light: #0b7a53;
   --s-accent-dark: #19e58c;
   --s-err-light: #c21d3c;
   --s-err-dark: #ff6b81;
@@ -114,7 +114,7 @@ body.settings-page {
 .settings-main {
   max-width: 720px;
   margin-inline: auto;
-  padding: 28px 20px 56px;
+  padding: 28px 20px 110px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -137,8 +137,8 @@ body.settings-page {
 
 .settings-header h1 {
   margin: 0;
-  font-size: 1.35rem;
-  font-weight: 700;
+  font-size: 1.9rem;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 
@@ -166,8 +166,9 @@ body.settings-page {
 .card-section {
   background: var(--s-panel);
   border: 1px solid var(--s-border);
-  border-radius: 14px;
-  padding: 18px 20px;
+  border-radius: 24px;
+  padding: 22px;
+  box-shadow: var(--lift);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -188,8 +189,8 @@ body.settings-page {
 
 .card-head h2 {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: 1.1rem;
+  font-weight: 600;
 }
 
 .status-pill {
@@ -379,10 +380,10 @@ fieldset.rule-group {
 
 .control {
   width: 100%;
-  min-height: 44px;
-  padding: 0.55rem 0.8rem;
+  min-height: 50px;
+  padding: 0.55rem 1rem;
   box-sizing: border-box;
-  border-radius: 10px;
+  border-radius: 16px;
   border: 1px solid var(--s-border);
   background: var(--s-raised);
   color: var(--s-ink);
@@ -433,10 +434,10 @@ fieldset.rule-group {
   justify-content: center;
   gap: 6px;
   min-width: 220px;
-  min-height: 44px;
-  padding: 0 16px;
+  min-height: 46px;
+  padding: 0 20px;
   box-sizing: border-box;
-  border-radius: 10px;
+  border-radius: 99px;
   border: 1px solid var(--s-border);
   background: var(--s-raised);
   color: var(--s-ink);
@@ -548,3 +549,11 @@ fieldset.rule-group {
 .check-list input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--vwap); }
 .field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 20px; margin-bottom: 18px; }
 .btn-ui[hidden] { display: none; }
+
+.settings-header .btn-ui { min-width: 0; } .settings-header .settings-title-wrap { margin-right: auto; }
+
+/* each card's main action */
+:is(#zerodhaLoginBtn, #claudeLogin, #claudeCodeSend, form > .btn-row > [type="submit"]):not(#claudeSave) { background: var(--go); border-color: #f08c00; color: var(--go-ink); font-weight: 700; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45); }
+:is(#zerodhaLoginBtn, #claudeLogin, #claudeCodeSend, form > .btn-row > [type="submit"]):not(#claudeSave):hover { border-color: #c97400; color: var(--go-ink); filter: brightness(1.04); }
+.help-text a { color: var(--link); }
+@media (max-width: 600px) { .settings-main { padding: 16px 12px 90px; } .card-section { padding: 18px 16px; } .btn-row .btn-ui { flex: 1 1 200px; } }

@@ -9,7 +9,7 @@ const { TredyeFlowService } = require('../src/service/flow-service');
 const { createDashboardServer } = require('../src/server/server');
 const { assertReadOnly, McpTransportClient } = require('../src/zerodha/mcp-transport');
 const { charges } = require('../src/agent/fees');
-const { size, outcome, DEFAULTS } = require('../src/agent/risk');
+const { size, outcome, withMargins, DEFAULTS } = require('../src/agent/risk');
 const { readQuote, fill, fillExit } = require('../src/agent/broker');
 const { findSignals } = require('../src/agent/signals');
 const Anthropic = require('@anthropic-ai/sdk');
@@ -56,7 +56,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true };
+  agent.settings = { ...agent.settings, enabled: true, exit_mode: 'plan' };
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
     x.time = at(hhmm) + 20000;
@@ -305,12 +305,74 @@ test('AI Trader page and its routes', async t => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const post = (url, body, headers = {}) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   assert.equal((await fetch(`${base}/app/trader`)).status, 200);
-  for (const u of ['status', 'history', 'log', 'backtest']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
+  for (const u of ['status', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
   assert.match(await (await fetch(`${base}/api/agent/history.csv`)).text(), /TCS/);
   for (const bad of [{ risk_pct: 5 }, { max_trades: 1.5 }, { capital: '' }, { model: 'gpt' }, { model: 'toString' }]) assert.equal((await post('/api/agent/settings', bad)).status, 400, JSON.stringify(bad));
   assert.equal((await (await post('/api/agent/settings', { risk_pct: 0.5 })).json()).settings.risk_pct, 0.5);
   assert.equal((await post('/api/agent/enabled', { on: true }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await (await post('/api/agent/stop', { on: true })).json()).killed, true);
+});
+
+test('your margins: bought, then sold at +3% or −1.5% of the price really paid; shorts are mirrored; options keep their own exits', async t => {
+  const x = rig(t);
+  x.agent.updateSettings({ exit_mode: 'percent', profit_pct: 3, loss_pct: 1.5 });
+  await x.step('10:00');
+  const [open] = x.agent.store.open();
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.011, `${a} is not ${b}`);
+  near(open.target, open.entry * 1.03);
+  near(open.stop, open.entry * 0.985);
+  await x.step('10:05', open.entry * 1.029);
+  assert.equal(x.agent.store.open().length, 1, 'not before the margin');
+  await x.step('10:06', open.entry * 1.0305);
+  assert.equal(x.agent.history()[0].exit_reason, 'TARGET');
+  const y = rig(t);
+  y.agent.updateSettings({ exit_mode: 'percent', profit_pct: 3, loss_pct: 1.5 });
+  y.setups = [setup({ dir: -1, stop: 1010, target: 975 })];
+  await y.step('10:00');
+  const [short] = y.agent.store.open();
+  near(short.target, short.entry * 0.97);
+  near(short.stop, short.entry * 1.015);
+  await y.step('10:05', short.entry * 1.016);
+  assert.equal(y.agent.history()[0].exit_reason, 'STOP');
+  assert.ok(y.agent.history()[0].net >= -110, 'the loss stays near the 1% budget, plus the overshoot past the stop');
+  const option = { kind: 'option', dir: 1, entry: 100, stop: 80, target: 150 };
+  assert.deepEqual(withMargins(option, { exit_mode: 'percent', profit_pct: 3, loss_pct: 1.5 }), option);
+});
+
+test('your margins: a pair that could never pass the limits is refused with the reason', t => {
+  const x = rig(t);
+  assert.throws(() => x.agent.updateSettings({ exit_mode: 'percent', profit_pct: 3, loss_pct: 3 }), /no trade would ever pass/);
+  assert.throws(() => x.agent.updateSettings({ exit_mode: 'percent', profit_pct: 3, loss_pct: 0.3 }), /Charges would eat/);
+  assert.throws(() => x.agent.updateSettings({ profit_pct: 50 }), /between 0.5 and 20/);
+  assert.throws(() => x.agent.updateSettings({ exit_mode: 'all' }), /own margins/);
+  assert.equal(x.agent.settings.exit_mode, 'plan', 'nothing was saved');
+  assert.equal(x.agent.updateSettings({ exit_mode: 'percent', profit_pct: 4, loss_pct: 2 }).settings.profit_pct, 4);
+});
+
+test('chat: Claude sees the facts and no secrets, and only the user’s click changes a setting', async t => {
+  const x = rig(t);
+  x.agent.setEnabled(false);
+  const { chat } = x.agent;
+  await assert.rejects(chat.send('  '), /Write a message/);
+  await assert.rejects(chat.send('a'.repeat(1001)), /under 1000/);
+  x.answer = { reply: 'Press the button.', proposal: { profit_pct: 4, loss_pct: 2, trader_on: true } };
+  const first = chat.send('Set 4% profit and 2% loss');
+  await assert.rejects(chat.send('again'), /still answering/);
+  const { messages } = await first;
+  assert.deepEqual(messages.map(m => m.role), ['user', 'claude']);
+  assert.ok(!JSON.stringify(x.question).match(/access_token|api_key|sk-ant|secret/i));
+  assert.equal(x.question.input.facts.trader_on, false);
+  assert.deepEqual([x.agent.settings.enabled, x.agent.settings.exit_mode], [false, 'plan'], 'an answer alone changes nothing');
+  chat.apply(messages[1].id);
+  assert.deepEqual(['enabled', 'exit_mode', 'profit_pct', 'loss_pct'].map(k => x.agent.settings[k]), [true, 'percent', 4, 2]);
+  assert.throws(() => chat.apply(messages[1].id), /no longer there/);
+  x.answer = { reply: 'Too wide', proposal: { profit_pct: 3, loss_pct: 9, trader_on: null } };
+  const bad = (await chat.send('Set 9% loss')).messages.at(-1);
+  assert.throws(() => chat.apply(bad.id), /no trade would ever pass/);
+  x.answer = new Error('Claude did not answer within 60 seconds');
+  await assert.rejects(chat.send('hello'), /did not answer/);
+  assert.equal(chat.messages().length, 4, 'a failed message is not kept');
+  assert.equal(x.agent.store.trades().length, 0, 'the chat never trades');
 });
 
 test('Claude by API key: the request it sends, and only a finished answer counts', async () => {

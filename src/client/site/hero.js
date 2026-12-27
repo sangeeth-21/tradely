@@ -48,7 +48,6 @@
     let dirty = false;
     let tried = 0;
     let savedAt = 0;
-    let allowUrl = null;
 
     function words() {
       const p = Number(form.profit_pct.value);
@@ -95,7 +94,9 @@
         : `<div class="empty">No trades yet. ${on ? 'The first buy and its sale appear here by themselves.' : 'Turn the AI Trader on to start.'}</div>`;
       $('hSkills').innerHTML = `Claude uses ${c.skills.length} <a class="link" href="/app/skills">${c.skills.length === 1 ? 'skill' : 'skills'}</a> to choose trades. It buys and sells without asking you, and passes when no setup is good enough.`;
       $('hAllow').innerHTML = !s.blocked && a.zerodha.connected && !a.zerodha.orders_allowed
-        ? `<div class="banner bad"><span><b>Allow orders at Zerodha.</b> ${allowUrl ? 'On Zerodha’s page, allow future orders for this app. The page shows a test order for one share, 5% below the price; it is cancelled at once and buys nothing. Then come back here.' : 'Until you do, Zerodha asks you about every order and the AI Trader does not buy.'}</span>${allowUrl ? `<a class="btn small main" href="${esc(allowUrl)}" target="_blank" rel="noopener noreferrer">Open Zerodha’s page</a>` : '<button type="button" class="btn small main" id="hAllowBtn">Get the link</button>'}</div>` : '';
+        ? a.zerodha.developer.configured
+          ? '<div class="banner bad"><span><b>Log in with Zerodha developer.</b> Zerodha ends this login every morning. The AI Trader cannot buy without it.</span><button type="button" class="btn small main" id="hAllowBtn">Log in</button></div>'
+          : '<div class="banner bad"><span><b>Connect Zerodha developer.</b> It lets the AI Trader buy and sell without asking you each time. You set it up once, in Settings.</span><a class="btn small main" href="/app/settings#kiteSection">Set it up</a></div>' : '';
       tick();
     }
     async function load() {
@@ -130,8 +131,8 @@
       ev.target.textContent = 'Asking Zerodha…';
       try {
         const r = await api('/api/agent/allow-orders', 'POST', {});
-        allowUrl = r.url;
-        await load();
+        if (r.url) location.href = r.url;
+        else await load();
       } catch (err) {
         ev.target.disabled = false;
         ev.target.textContent = 'Try again';

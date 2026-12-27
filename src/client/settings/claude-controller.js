@@ -76,3 +76,73 @@
   $('claudeCodeCancel').addEventListener('click', () => { codeForm.hidden = true; say(''); });
   load();
 })();
+
+/* Settings: the Zerodha developer login that carries the AI Trader's orders. */
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  if (!$('kiteForm')) return;
+  const say = (text, kind = '') => {
+    $('kiteMsg').className = `form-status ${kind}`;
+    $('kiteMsg').textContent = text;
+  };
+  async function call(url, body) {
+    const res = await fetch(url, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `The server answered HTTP ${res.status}`);
+    return out;
+  }
+  function show(s) {
+    const d = s.accounts.zerodha.developer;
+    $('kiteBadge').className = `status-pill ${d.connected ? 'ok' : d.configured ? 'err' : ''}`;
+    $('kiteBadge').textContent = d.connected ? 'Connected' : d.configured ? 'Login needed' : 'Not set up';
+    $('kiteMeta').textContent = s.blocked ? s.blocked : d.connected ? `Logged in as ${d.user}. The AI Trader sends its orders here without asking you each time.` : d.configured ? 'Zerodha ends this login every morning. Log in once each trading day.' : 'Zerodha’s official way for an app to buy and sell without asking you each time. Set it up below.';
+    $('kiteLogin').hidden = !d.configured || Boolean(s.blocked);
+    $('kiteLogin').textContent = d.connected ? 'Log in again' : 'Log in with Zerodha developer';
+    $('kiteTest').hidden = !d.connected || Boolean(s.blocked);
+    $('kiteRemove').hidden = !d.configured;
+    $('kiteRedirect').textContent = `${location.origin}/api/kite/callback`;
+    $('kiteIp').textContent = d.ip || 'the fixed internet address of this server';
+    if (!d.configured) $('kiteSetup').open = true;
+  }
+  async function run(btn, busy, work) {
+    btn.disabled = true;
+    say(busy);
+    try {
+      say(await work(), 'ok');
+    } catch (err) {
+      say(err.message, 'err');
+    }
+    btn.disabled = false;
+  }
+  $('kiteForm').addEventListener('submit', ev => {
+    ev.preventDefault();
+    run($('kiteSave'), 'Saving…', async () => {
+      show(await call('/api/kite/keys', { key: $('kiteKey').value, secret: $('kiteSecret').value }));
+      $('kiteKey').value = $('kiteSecret').value = '';
+      return 'Saved. Now log in with Zerodha developer.';
+    });
+  });
+  $('kiteRemove').addEventListener('click', ev => run(ev.target, 'Removing…', async () => {
+    show(await call('/api/kite/keys', { key: '', secret: '' }));
+    return 'Keys removed.';
+  }));
+  $('kiteLogin').addEventListener('click', ev => run(ev.target, 'Opening Zerodha…', async () => {
+    location.href = (await call('/api/kite/login', {})).url;
+    return 'Opening Zerodha…';
+  }));
+  $('kiteTest').addEventListener('click', ev => {
+    if (!confirm('Send one real test order to Zerodha?\n\nIt asks for one share at 5% below the price and is cancelled at once, so it should buy nothing.')) return;
+    run(ev.target, 'Sending the test order…', async () => {
+      const r = await call('/api/kite/test-order', {});
+      if (!r.ok) throw new Error(r.text);
+      return r.text;
+    });
+  });
+  const back = new URLSearchParams(location.search).get('kite');
+  if (back) {
+    say(back === 'done' ? 'Zerodha developer is connected.' : back, back === 'done' ? 'ok' : 'err');
+    history.replaceState(null, '', location.pathname + location.hash);
+  }
+  call('/api/agent/status').then(show).catch(err => say(err.message, 'err'));
+})();

@@ -27,6 +27,9 @@ function mountAgent(app, agent) {
   });
   app.post('/api/agent/enabled', wrap(req => agent.setEnabled(req.body?.on === true, req.body?.real === true)));
   app.post('/api/agent/allow-orders', wrap(() => agent.askPermission()));
+  app.post('/api/kite/keys', wrap(req => agent.saveKite(req.body)));
+  app.post('/api/kite/login', wrap(() => ({ url: agent.kite.start() })));
+  app.post('/api/kite/test-order', wrap(() => agent.testOrder()));
   app.post('/api/agent/stop', wrap(req => agent.setKilled(req.body?.on === true)));
   app.post('/api/agent/close', wrap(async () => ({ closed: await agent.closeAll() })));
   app.post('/api/agent/settings', wrap(req => agent.updateSettings(req.body)));

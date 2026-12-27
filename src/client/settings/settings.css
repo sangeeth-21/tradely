@@ -557,3 +557,5 @@ fieldset.rule-group {
 :is(#zerodhaLoginBtn, #claudeLogin, #claudeCodeSend, form > .btn-row > [type="submit"]):not(#claudeSave):hover { border-color: #c97400; color: var(--go-ink); filter: brightness(1.04); }
 .help-text a { color: var(--link); }
 @media (max-width: 600px) { .settings-main { padding: 16px 12px 90px; } .card-section { padding: 18px 16px; } .btn-row .btn-ui { flex: 1 1 200px; } }
+
+#kiteSetup code { overflow-wrap: anywhere; white-space: normal; user-select: all; }

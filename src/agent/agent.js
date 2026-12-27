@@ -14,6 +14,7 @@ const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
 const { findSignals, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
 const { evaluate, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
+const { KiteConnect } = require('../zerodha/kite-connect');
 const { ZerodhaBroker, readQuote, result, toTick, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
 const { r2 } = require('./fees');
@@ -58,7 +59,7 @@ const agrees = v => (v > 0 ? 'agrees with this trade' : v < 0 ? 'is against this
 const bad = msg => Object.assign(new Error(msg), { status: 400 });
 
 class TradingAgent {
-  constructor(service, { dir, ask = claude.ask, account = claude.account, checkKey = claude.checkKey, skills = new Skills(), claudeLogin = new ClaudeLogin(), sleep = ms => new Promise(r => setTimeout(r, ms)), live = process.env.LIVE_TRADING_ENABLED } = {}) {
+  constructor(service, { dir, ask = claude.ask, account = claude.account, checkKey = claude.checkKey, skills = new Skills(), claudeLogin = new ClaudeLogin(), sleep = ms => new Promise(r => setTimeout(r, ms)), live = process.env.LIVE_TRADING_ENABLED, kite } = {}) {
     this.service = service;
     this.dir = dir;
     this.ask = ask;
@@ -74,7 +75,9 @@ class TradingAgent {
     // fail closed: without this switch no order can leave this computer
     const canOrder = String(live || '').trim().toLowerCase() === 'true';
     this.blocked = canOrder ? null : 'Real orders are switched off on this computer, so the AI Trader does not run here.';
-    this.broker = new ZerodhaBroker(() => this.radar.client, () => canOrder);
+    this.kite = kite || new KiteConnect({ file: path.join(dir, 'kite-connect.json') });
+    // with developer keys saved, orders go that way only
+    this.broker = new ZerodhaBroker(() => (this.kite.configured ? this.kite : this.radar.client), () => canOrder, () => this.radar.client);
     this.closing = new Set();
     this.lastBar = 0;
     this.reviewAt = 0;
@@ -166,12 +169,12 @@ class TradingAgent {
   /** Once a trading day, from 08:30: switched on, but without a Zerodha login it cannot trade. */
   remindLogin() {
     const { day, minute } = this.clock();
-    if (this.remindedOn === day || !this.settings.enabled || this.blocked || this.live()) return;
+    if (this.remindedOn === day || !this.settings.enabled || this.blocked || (this.live() && (!this.kite.configured || this.kite.connected))) return;
     const weekday = new Date(day).getUTCDay();
     if (weekday % 6 === 0 || NSE_HOLIDAYS.has(day) || minute < LOGIN_ALERT_FROM || minute > LAST_ENTRY) return;
     this.remindedOn = day;
     if (this.store.all(`SELECT id FROM agent_events WHERE type = 'LOGIN' AND at >= ?`, Date.parse(`${day}T00:00:00+05:30`)).length) return; // told before a restart
-    const text = 'Log in to Zerodha in Settings. The AI Trader needs live prices and cannot trade today without it.';
+    const text = this.live() ? 'Log in with Zerodha developer in Settings. The AI Trader cannot send orders today without it.' : 'Log in to Zerodha in Settings. The AI Trader needs live prices and cannot trade today without it.';
     this.store.event('LOGIN', text);
     this.radar.alerts.add('ZERODHA', `login${day}`, 'Zerodha login needed', text, 0, true);
     this.changed();
@@ -446,7 +449,7 @@ class TradingAgent {
     }
     if (this.pending().length) return say('Waiting for Zerodha to confirm an order');
     if (s.killed) return say('Emergency stop is on');
-    if (!this.ordersAllowed) return say('Waiting for you to allow orders at Zerodha');
+    if (!this.ordersAllowed) return say(this.kite.configured ? 'Waiting for the Zerodha developer login' : 'Waiting for you to allow orders at Zerodha');
     if (s.minute < FIRST_ENTRY) return say('Waiting for the first 15 minutes to finish');
     if (s.minute > LAST_ENTRY) return say('No new trades after 14:45');
     if (s.tradesToday >= s.cfg.max_trades) return say(`Done for today: ${s.tradesToday} of ${s.cfg.max_trades} trades used`);
@@ -596,7 +599,7 @@ class TradingAgent {
     if (!this.funds) return 'the wallet could not be read';
     // without this permission a sell could wait for an approval while the price falls
     this.ordersAllowed = await this.broker.permitted();
-    if (!this.ordersAllowed) return 'you have not allowed this app’s orders at Zerodha';
+    if (!this.ordersAllowed) return this.kite.configured ? 'the Zerodha developer login has ended' : 'you have not allowed this app’s orders at Zerodha';
     await this.broker.tick(t.symbol);
     const [held, book] = [await this.broker.positions(), await this.broker.book()];
     if ([...held.values()].some(Boolean)) return 'Zerodha already holds an intraday position that this app did not open';
@@ -714,7 +717,7 @@ class TradingAgent {
     return {
       mode: 'REAL', blocked: this.blocked, enabled: this.settings.enabled, killed: this.settings.killed, activity: this.activity, claude_error: this.claudeError || null,
       market: { open: m.open, phase: m.phase, next: m.nextEventMs, countdown: m.countdownText, hours: '09:15 to 15:30', entries: '09:30 to 14:45', flat_by: '15:15', holidays: [...NSE_HOLIDAYS].filter(d => d >= day).slice(0, 4) },
-      accounts: { claude: this.claudeAccount || null, zerodha: { connected: this.live(), sample: this.radar.sample, funds: this.funds || null, orders_allowed: Boolean(this.ordersAllowed), approval_url: this.approvalUrl || null } },
+      accounts: { claude: this.claudeAccount || null, zerodha: { connected: this.live(), sample: this.radar.sample, funds: this.funds || null, orders_allowed: Boolean(this.ordersAllowed), developer: { configured: this.kite.configured, connected: this.kite.connected, user: this.kite.connected ? this.kite.session.name : null, ip: process.env.KITE_STATIC_IP || null }, approval_url: this.approvalUrl || null } },
       account: { capital: start, equity: a.equity, cash: a.cash, realised: a.realised, unrealised: a.unrealised, day: a.dayPnl, week: a.weekPnl, trades_today: a.tradesToday, losses_in_row: a.lossesInRow },
       stats: { closed: closed.length, win_rate: closed.length ? Math.round((wins.length / closed.length) * 1000) / 10 : null, profit_factor: lost > 0 ? r2(sum(wins, 'net') / lost) : null, charges: sum(closed, 'charges'), expectancy: closed.length ? r2(a.realised / closed.length) : null, drawdown: r2(drawdown), curve },
       limits: { risk: r2((a.equity * this.settings.risk_pct) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
@@ -774,12 +777,10 @@ class TradingAgent {
   async askPermission() {
     if (this.blocked) throw bad(this.blocked);
     if (!this.live()) throw bad('Log in with Zerodha first.');
+    if (this.kite.configured) return { allowed: this.kite.connected, url: this.kite.connected ? null : this.kite.start() };
     if (!(this.ordersAllowed = await this.broker.permitted())) {
-      const s = [...this.service.state.stocksBySymbol.values()].filter(x => x.ltp > 0).sort((a, b) => a.ltp - b.ltp)[0];
-      if (!s) throw bad('Prices have not loaded yet. Try again in a minute.');
-      const price = toTick(s.ltp * 0.95, await this.broker.tick(s.symbol), -1);
       try {
-        await this.broker.place({ symbol: s.symbol, side: 'BUY', qty: 1, type: 'LIMIT', price, validity: 'IOC', tag: 'TRPERMISSION', ask: true });
+        await this.broker.place({ ...(await this.harmless()), ask: true });
       } catch (err) {
         if (!err.approvalUrl) throw bad(`Zerodha did not send its approval page: ${err.message}`);
         this.store.event('SETTINGS', 'Opened Zerodha’s page for allowing orders');
@@ -789,6 +790,67 @@ class TradingAgent {
     }
     this.changed();
     return { allowed: this.ordersAllowed, url: null };
+  }
+
+  /** One share, 5% below the price, cancelled at once if not filled: an order that should never trade. */
+  async harmless() {
+    const s = [...this.service.state.stocksBySymbol.values()].filter(x => x.ltp > 0).sort((a, b) => a.ltp - b.ltp)[0];
+    if (!s) throw bad('Prices have not loaded yet. Try again in a minute.');
+    return { symbol: s.symbol, side: 'BUY', qty: 1, type: 'LIMIT', price: toTick(s.ltp * 0.95, await this.broker.tick(s.symbol), -1), validity: 'IOC', tag: 'TRPERMISSION' };
+  }
+
+  // ------------------------------------------------------------------ the developer login (Kite Connect)
+
+  saveKite({ key, secret } = {}) {
+    const [k, v] = [key, secret].map(x => String(x ?? '').trim());
+    if (this.store.open().length || this.pending().length) throw bad('A position or order is open. Change the connection after it closes.');
+    if ((k || v) && ![k, v].every(x => /^[A-Za-z0-9]{8,64}$/.test(x))) throw bad('Copy the API key and the API secret exactly as developers.kite.trade shows them.');
+    this.kite.forget();
+    this.service._saveEnv({ KITE_CONNECT_API_KEY: k, KITE_CONNECT_API_SECRET: v });
+    this.ordersAllowed = false;
+    this.accountsAt = 0;
+    this.store.event('SETTINGS', k ? 'Zerodha developer keys saved' : 'Zerodha developer keys removed');
+    this.changed();
+    return this.status();
+  }
+
+  async finishKite(query) {
+    const s = await this.kite.finish(query);
+    const prices = this.radar.client.getStatus?.().user?.userId;
+    if (prices && s.user && prices !== s.user) {
+      this.kite.forget();
+      throw bad('This is a different Zerodha account from the one that shows prices and the wallet. Use the same account for both.');
+    }
+    this.store.event('SETTINGS', 'Zerodha developer login done');
+    await this.refreshAccounts();
+    return s;
+  }
+
+  /** The user's own check that Zerodha takes orders from this server, before a real trade depends on it. */
+  async testOrder() {
+    if (this.blocked) throw bad(this.blocked);
+    if (!this.kite.connected) throw bad('Log in with Zerodha developer first.');
+    if (this.store.open().length || this.pending().length || this.sending) throw bad('The AI Trader has an open position or order. Test after it closes.');
+    if (!this.clock().open) throw bad('The market is closed. Send the test order between 09:15 and 15:30 on a trading day.');
+    const o = await this.harmless();
+    const what = `one ${o.symbol} at ${o.price}`;
+    let id;
+    try {
+      id = await this.broker.place(o);
+    } catch (err) {
+      this.store.event('ORDER', `Test order (${what}) failed: ${err.message}`);
+      throw bad(err.refused ? `Zerodha refused the test order: ${err.message}` : `No clear answer from Zerodha: ${err.message}. Look at your orders in Kite.`);
+    }
+    let row;
+    for (let i = 0; i < 6 && !row?.done; i++) {
+      await this.sleep(1000);
+      row = (await this.broker.book().catch(() => [])).find(x => x.id === id);
+    }
+    const text = row?.filled ? `The test order for ${what} was filled. Sell that share in Kite.`
+      : row?.status === 'REJECTED' ? `Zerodha took the test order but then rejected it: ${row.note || 'no reason given'}`
+        : row?.done ? `It works. Zerodha took the test order (${what}) and cancelled it, and nothing was bought.` : `Zerodha took the test order (${what}). Check in Kite that it was cancelled.`;
+    this.store.event('ORDER', text);
+    return { ok: Boolean(row?.done && !row.filled && row.status !== 'REJECTED'), text };
   }
 
   setKilled(on) {

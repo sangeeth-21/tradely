@@ -416,6 +416,8 @@ function createDashboardServer(appController) {
       } catch (err) {
         return failed(err.message || 'The login could not be completed. Try again from Settings.');
       }
+      const { kite, blocked } = appController.agent;
+      if (kite.configured && !kite.connected && !blocked) return res.redirect(302, kite.start()); // the second login of the day, right away
       const who = escapeHtml(profile?.user_name || profile?.user_id || 'Zerodha User');
       res.send(
         `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:-apple-system,sans-serif;padding:40px">` +
@@ -429,6 +431,21 @@ function createDashboardServer(appController) {
           `<script>setTimeout(function(){ window.location.href = '/'; }, 1600);</script>` +
         `</body>`
       );
+    })
+  );
+
+  // the way back from the developer login (Kite Connect)
+  app.get(
+    '/api/kite/callback',
+    asyncHandler(async (req, res) => {
+      const one = v => (typeof v === 'string' ? v : undefined);
+      let text = 'done';
+      try {
+        await appController.agent.finishKite({ request_token: one(req.query.request_token), state: one(req.query.state) });
+      } catch (err) {
+        text = err.message || 'The login could not be completed. Try again.';
+      }
+      res.set('Cache-Control', 'no-store').redirect(303, `/app/settings?kite=${encodeURIComponent(text.slice(0, 300))}#kiteSection`);
     })
   );
 

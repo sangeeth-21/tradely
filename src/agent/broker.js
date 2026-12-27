@@ -32,8 +32,10 @@ function result(t, exit, day) {
 const toTick = (price, tick, dir) => r2((dir > 0 ? Math.ceil(price / tick - 1e-6) : Math.floor(price / tick + 1e-6)) * tick);
 
 class ZerodhaBroker {
-  constructor(client, allowed) {
+  /** client: () => who takes the orders. prices: () => who knows an instrument's price step. */
+  constructor(client, allowed, prices = client) {
     this.getClient = client;
+    this.getPrices = prices;
     this.allowed = allowed; // () => whether this computer may send real orders
     this.ticks = new Map();
   }
@@ -49,7 +51,7 @@ class ZerodhaBroker {
 
   async tick(symbol) {
     if (!this.ticks.has(symbol)) {
-      const t = await this.client.fetchTickSize(symbol);
+      const t = await this.getPrices().fetchTickSize(symbol);
       if (!(t > 0)) throw new Error(`Zerodha did not say the price step of ${symbol}`);
       this.ticks.set(symbol, t);
     }

@@ -41,7 +41,7 @@
       </div>
 
       <p id="zerodhaMeta" class="help-text">
-        All prices, candles and open interest come from your Zerodha account. This site only reads market data and never places orders.
+        All prices, candles and open interest come from your Zerodha account through this login. Zerodha ends it every morning.
       </p>
       <p id="zerodhaFeed" class="help-text" role="status"></p>
 
@@ -86,6 +86,41 @@
           </div>
         </details>
       </form>
+    </section>
+
+    <section class="card-section" id="kiteSection" aria-labelledby="kiteHeading">
+      <div class="card-head">
+        <h2 id="kiteHeading">Zerodha developer: automatic orders</h2>
+        <span id="kiteBadge" class="status-pill">Checking…</span>
+      </div>
+      <p id="kiteMeta" class="help-text"></p>
+      <div class="btn-row">
+        <button type="button" id="kiteLogin" class="btn-ui" hidden>Log in with Zerodha developer</button>
+        <button type="button" id="kiteTest" class="btn-ui" hidden>Send a test order</button>
+      </div>
+      <div id="kiteMsg" class="form-status" role="status" aria-live="polite"></div>
+      <details class="oauth-disclosure" id="kiteSetup">
+        <summary>Set up, once</summary>
+        <div class="disclosure-body">
+          <ol class="help-text">
+            <li>Sign up at <a href="https://developers.kite.trade" target="_blank" rel="noopener noreferrer">developers.kite.trade</a> and create an app. The free Personal plan includes orders.</li>
+            <li>Redirect URL of the app: <code id="kiteRedirect"></code></li>
+            <li>In your <a href="https://developers.kite.trade/profile" target="_blank" rel="noopener noreferrer">developer profile</a>, under IP Whitelist, add <code id="kiteIp"></code>. Zerodha takes orders only from a listed address.</li>
+            <li>Copy the app’s API key and API secret here.</li>
+          </ol>
+          <form id="kiteForm" novalidate>
+            <div class="field-row">
+              <div class="field"><label for="kiteKey">API key</label><input id="kiteKey" class="control" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+              <div class="field"><label for="kiteSecret">API secret</label><input type="password" id="kiteSecret" class="control" autocomplete="new-password" autocapitalize="none" spellcheck="false"></div>
+            </div>
+            <p class="help-text">Both stay in the .env file on this server. The secret is never shown again and Claude never sees it.</p>
+            <div class="btn-row">
+              <button type="submit" id="kiteSave" class="btn-ui">Save keys</button>
+              <button type="button" id="kiteRemove" class="btn-ui" hidden>Remove keys</button>
+            </div>
+          </form>
+        </div>
+      </details>
     </section>
 
     <section class="card-section" id="claudeSection" aria-labelledby="claudeHeading">

@@ -69,7 +69,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 187 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 189 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
 | `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
@@ -120,7 +120,8 @@ The older Upstox and Tredye clients are still in `src/` for the tests and the of
 
 Every finished 5-minute candle, code finds setups in NSE stocks and drops whatever breaks a limit. Claude then picks one or none. A fresh price and the whole risk check follow before the order. **It trades the real money in the connected Zerodha account and can lose it.**
 
-- **Three switches, all needed:** `LIVE_TRADING_ENABLED=true` in `.env` (on one computer only, so two copies never trade the same account); the owner switching the trader on and confirming real money; and the owner allowing this app's future orders on Zerodha's own page ("Allow orders at Zerodha" on Home).
+- **Three switches, all needed:** `LIVE_TRADING_ENABLED=true` in `.env` (on one computer only, so two copies never trade the same account); the owner switching the trader on and confirming real money; and the Zerodha developer login.
+- **Zerodha developer (Kite Connect):** orders go through Zerodha's official API with your own developer app (`src/zerodha/kite-connect.js`). Settings lists the steps: create the app, set its redirect URL, list the server's fixed IP, paste the key and secret. The free Personal plan includes orders; prices keep coming from the other login. Both logins end every morning, and the second follows the first by itself. "Send a test order" checks the path with an order that should not trade.
 - **Buying:** an intraday (MIS) limit order that fills at once or is cancelled, never more than 0.1% above the approved price.
 - **Selling:** after each buy a stop order waits at Zerodha itself, so it works even if this app is down. At the profit margin, at 15:15, or on request, that same order is changed to sell now, so a position cannot be sold twice.
 - **Lost answers:** every order carries a tag. An order without an answer is looked up in Zerodha's order book and never sent again.

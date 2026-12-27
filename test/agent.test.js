@@ -11,6 +11,7 @@ const { assertReadOnly, McpTransportClient } = require('../src/zerodha/mcp-trans
 const { charges } = require('../src/agent/fees');
 const { size, outcome, withMargins, DEFAULTS } = require('../src/agent/risk');
 const { ZerodhaBroker, toTick, zerodhaUrl } = require('../src/agent/broker');
+const { KiteConnect } = require('../src/zerodha/kite-connect');
 const { findSignals } = require('../src/agent/signals');
 const Anthropic = require('@anthropic-ai/sdk');
 const { askApi } = require('../src/agent/claude');
@@ -453,6 +454,83 @@ test('real money needs three yeses: this computer, the owner’s switch, and Zer
   z.z.permitted = true;
   assert.deepEqual(await z.agent.askPermission(), { allowed: true, url: null });
   assert.equal(z.z.sent.length, 1);
+});
+
+test('Zerodha developer: login, orders in Zerodha’s own form, and what each answer means', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-kite-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let clock = 1e12;
+  let answer = () => ({ access_token: 'tok', user_id: 'AB1', user_name: 'A' });
+  const sent = [];
+  const reply = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const make = (keys = { key: 'apikey12', secret: 'secret12' }) => new KiteConnect({
+    file: path.join(dir, 'k.json'), keys: () => keys, now: () => clock,
+    fetch: async (url, o) => { sent.push({ url, method: o.method, auth: o.headers.Authorization, body: Object.fromEntries(new URLSearchParams(o.body)) }); const a = answer(); return a instanceof Response ? a : reply(200, { status: 'success', data: a }); },
+  });
+  assert.throws(() => make({ key: '', secret: '' }).start(), /Save your API key/);
+  const k = make();
+  const state = () => new URLSearchParams(new URL(k.start()).searchParams.get('redirect_params')).get('state');
+  await assert.rejects(k.finish({ request_token: 'request12' }), /not started here/);
+  state();
+  await assert.rejects(k.finish({ request_token: 'request12', state: 'other' }), /not started here/);
+  let s = state();
+  clock += 11 * 60000;
+  await assert.rejects(k.finish({ request_token: 'request12', state: s }), /took too long/);
+  assert.equal(sent.length, 0);
+  s = state();
+  await k.finish({ request_token: 'request12', state: s });
+  assert.equal(sent[0].body.checksum, require('node:crypto').createHash('sha256').update('apikey12request12secret12').digest('hex'));
+  assert.ok(!JSON.stringify(sent).includes('secret12'));
+  assert.equal(fs.statSync(path.join(dir, 'k.json')).mode & 0o777, 0o600);
+  assert.ok(make().connected, 'survives a restart');
+  assert.equal(make({ key: 'otherkey', secret: 'x' }).connected, false, 'a login belongs to its key');
+
+  const b = new ZerodhaBroker(() => k, () => true);
+  answer = () => ({ order_id: '77' });
+  assert.equal(await b.place({ symbol: 'M&M', side: 'BUY', qty: 2, type: 'LIMIT', price: 100.05, validity: 'IOC', tag: 'TR1' }), '77');
+  const last = () => sent.at(-1);
+  assert.deepEqual([last().method, last().url, last().auth], ['POST', 'https://api.kite.trade/orders/regular', 'token apikey12:tok']);
+  assert.deepEqual(last().body, { exchange: 'NSE', tradingsymbol: 'M&M', transaction_type: 'BUY', quantity: '2', product: 'MIS', order_type: 'LIMIT', price: '100.05', validity: 'IOC', tag: 'TR1' });
+  await b.sellNow('77', 2);
+  assert.deepEqual([last().method, last().url, last().body], ['PUT', 'https://api.kite.trade/orders/regular/77', { quantity: '2', order_type: 'MARKET', validity: 'DAY', market_protection: '-1' }]);
+  await b.cancel('77');
+  assert.equal(last().method, 'DELETE');
+  const n = sent.length;
+  await assert.rejects(k.ordersTool({ mode: 'place' }), /only the AI Trader/);
+  assert.equal(sent.length, n);
+  for (const [status, type, message, refused] of [[400, 'InputException', 'Bad price', true], [403, 'PermissionException', 'IP not allowed', true], [429, 'NetworkException', 'Too many requests', true], [503, 'NetworkException', 'OMS down', false], [502, 'DataException', 'x', false], [500, 'OrderException', 'Gateway timed out', false]]) {
+    answer = () => reply(status, { status: 'error', error_type: type, message });
+    await assert.rejects(b.cancel('77'), e => Boolean(e.refused) === refused && e.message === message, type);
+  }
+  assert.ok(k.connected);
+  answer = () => reply(403, { status: 'error', error_type: 'TokenException', message: 'Invalid token' });
+  assert.equal(await b.permitted(), false);
+  assert.equal(k.connected, false, 'the morning after');
+  assert.ok(!fs.existsSync(path.join(dir, 'k.json')));
+});
+
+test('Zerodha developer: a whole trade goes that way only, and the test order buys nothing', async t => {
+  const x = rig(t);
+  const { z } = x;
+  const kite = { configured: true, connected: true, session: { name: 'A' }, ordersTool: (...a) => z.tool(...a), fetchPositions: async () => [{ product: 'MIS', tradingsymbol: 'TCS', quantity: z.held }], forget() { this.connected = false; }, start: () => 'https://kite.zerodha.com/x' };
+  x.agent.kite = kite;
+  x.radar.client.ordersTool = x.radar.client.fetchPositions = async () => assert.fail('the other connection sends no orders now');
+  x.svc.state.stocksBySymbol.set('TCS', { symbol: 'TCS', ltp: 1000 });
+  x.time = at('09:45');
+  const r = await x.agent.testOrder();
+  assert.deepEqual([r.ok, z.held], [true, 0]);
+  await x.step('10:00');
+  await assert.rejects(x.agent.testOrder(), /open position/);
+  assert.throws(() => x.agent.saveKite({ key: 'newkey123', secret: 'newsecret' }), /open/);
+  await x.step('10:05', 1026);
+  assert.deepEqual([x.agent.history()[0].exit_reason, z.held], ['TARGET', 0]);
+  assert.throws(() => x.agent.saveKite({ key: 'a b', secret: 'newsecret' }), /exactly/);
+  kite.finish = async () => ({ user: 'ZZ9' });
+  x.radar.client.getStatus = () => ({ user: { userId: 'AB1' } });
+  await assert.rejects(x.agent.finishKite({}), /different Zerodha account/);
+  assert.equal(kite.connected, false);
+  assert.deepEqual(await x.agent.askPermission(), { allowed: false, url: 'https://kite.zerodha.com/x' });
+  assert.ok(!JSON.stringify(x.agent.status()).match(/secret|access_token/i));
 });
 
 test('signals use finished candles only: later candles never change one', () => {

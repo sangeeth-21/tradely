@@ -87,7 +87,7 @@ test('database migration: backs up, adds what an older database lacks, keeps the
     return { out, rows };
   };
   assert.equal(tables(backup).out.includes('agent_trades'), false, 'the backup is the database as it was');
-  for (const name of ['agent_trades', 'agent_decisions', 'paper_trades', 'alerts']) assert.ok(tables(file).out.includes(name), name);
+  for (const name of ['agent_trades', 'agent_decisions', 'alerts']) assert.ok(tables(file).out.includes(name), name);
   assert.equal(tables(file).rows, 1);
   assert.equal(migrate(path.join(dir, 'new.db'), path.join(dir, 'b2')), null);
 });

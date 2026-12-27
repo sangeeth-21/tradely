@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   const { esc, inr, tone, day, api, page, showTip, hideTip } = window.OB;
-  const { px, pct, chartUrl, store, notice, live, seg, toast } = window.Radar;
+  const { px, pct, chartUrl, store, notice, live, seg } = window.Radar;
   const SETUP = {
     breakout_20d: ['20-day high', 'Closed above every close of the 20 sessions before', 'g'],
     bull_flag: ['Bull flag', 'Up more than 10% in two weeks, then five quiet closes', 'g'],
@@ -92,27 +92,16 @@
       triggered: `${buy ? 'Broke up' : 'Broke down'} at ${d.time} on ${d.day ? day(d.day) : ''}, closing at ${px(d.entry)}.`,
     }[d.state];
     const since = d.since && { target: ' It has already reached the target.', stop: ' It has already hit the stop.', open: d.open ? (d.ago > 1 ? ' That is no longer fresh: entering now is a different trade.' : '') : ` By the last candle it stood at ${times(d.since.r)} the risk.` }[d.since.outcome];
-    const canPaper = p && d.state === 'triggered' && d.open && d.since.outcome === 'open';
     const s = d.size;
     $('plan').innerHTML = `${title}<p class="${d.state === 'triggered' ? 'say' : 'warn'}">${say}${since || ''}</p>${!p ? '' : `
       <div class="day-plan"><div class="kv"><span>${buy ? 'Buy' : 'Sell'} at</span><b>${px(p.entry)}</b><span>Stop</span><b class="down">${px(p.stop)}</b><span>Target</span><b class="up">${px(p.target)}</b><span>Out by</span><b>15:15</b></div>
-      <div class="kv"><span>Opening range</span><b>${px(d.low)}–${px(d.high)}</b><span>Shares for the paper account</span><b>${s.qty}</b>${s.qty ? `<span>Loss at the stop, with charges</span><b class="down">₹${inr(s.loss, 0)}</b><span>Gain at the target, after charges</span><b class="up">₹${inr(s.gain, 0)}</b>` : `<span>Risk limit per trade</span><b>₹${inr(s.budget, 0)}</b>`}</div></div>
-      ${s.qty ? '' : `<p class="muted">One share does not fit the ₹${inr(s.equity, 0)} paper account at this price and risk limit.</p>`}
-      <div class="tools"><label>Stop <span class="seg" id="stop">${buttons([['mid', 'Middle of range'], ['far', 'Far side']])}</span></label><label>Target <span class="seg" id="r">${buttons([['1', '1×'], ['2', '2×'], ['3', '3×']])}</span></label>${canPaper && s.qty ? `<button class="btn small main" id="paper">Paper ${buy ? 'buy' : 'sell'} ${s.qty}</button>` : ''}</div>`}`;
+      <div class="kv"><span>Opening range</span><b>${px(d.low)}–${px(d.high)}</b><span>Shares for your wallet</span><b>${s.qty}</b>${s.qty ? `<span>Loss at the stop, with charges</span><b class="down">₹${inr(s.loss, 0)}</b><span>Gain at the target, after charges</span><b class="up">₹${inr(s.gain, 0)}</b>` : `<span>Risk limit per trade</span><b>₹${inr(s.budget, 0)}</b>`}</div></div>
+      ${s.qty ? '' : `<p class="muted">${s.equity > 0 ? `One share does not fit your ₹${inr(s.equity, 0)} wallet at this price and risk limit.` : 'Log in to Zerodha to see how many shares fit your wallet.'}</p>`}
+      <div class="tools"><label>Stop <span class="seg" id="stop">${buttons([['mid', 'Middle of range'], ['far', 'Far side']])}</span></label><label>Target <span class="seg" id="r">${buttons([['1', '1×'], ['2', '2×'], ['3', '3×']])}</span></label></div>`}`;
     if (p) {
       seg($('stop'), stop, v => { stop = v; store.set('day_stop', v); loadStock(true); });
       seg($('r'), r, v => { r = v; store.set('day_r', v); loadStock(true); });
     }
-    $('paper')?.addEventListener('click', async ev => {
-      ev.target.disabled = true;
-      try {
-        await api('/api/radar/paper', 'POST', { symbol: d.symbol, direction: buy ? 'bull' : 'bear', order_type: 'MARKET', qty: s.qty, u_entry: p.entry, u_stop: p.stop, u_target: p.target });
-        toast('Paper trade opened. Follow it on the Paper page.');
-      } catch (err) {
-        toast(err.message, true);
-        ev.target.disabled = false;
-      }
-    });
     const m = d.sim;
     $('machine').hidden = !p;
     if (!p) return;

@@ -1,4 +1,4 @@
-/* The bell in the sidebar: zone, trap, top-5 and paper-trade alerts from the radar, on every page. */
+/* The bell in the sidebar: zone, trap, top-5 and trade alerts from the radar, on every page. */
 (function () {
   'use strict';
   const rail = document.querySelector('#obSideRail .rail-bottom');
@@ -41,7 +41,7 @@
     panel.innerHTML = `<header><h2>Alerts</h2><a href="/app/settings#alertsSection">Settings</a></header>${
       items.length
         ? items.slice().reverse().map(a => `<${a.symbol === 'TEST' ? 'div' : `a href="/app/charts?s=${encodeURIComponent(a.symbol)}"`} class="alert ${a.dir > 0 ? 'bull' : a.dir < 0 ? 'bear' : ''}"><span><b>${esc(a.title)}</b><time>${clock(a.t)}</time></span><small>${esc(a.text)}</small></${a.symbol === 'TEST' ? 'div' : 'a'}>`).join('')
-        : '<p>No alerts yet. They appear while the market is open, when a strong stock enters its zone or a paper trade closes.</p>'
+        : '<p>No alerts yet. They appear while the market is open, when a strong stock enters its zone or the AI Trader buys or sells.</p>'
     }`;
   }
 

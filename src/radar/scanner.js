@@ -2,7 +2,7 @@
 
 /**
  * Runs the radar: collects several days of 5-minute candles for every F&O stock, NIFTY, BANKNIFTY and the
- * MCX futures, analyses them each minute, and feeds the Board, MCX, Charts, X-Ray and Paper pages.
+ * MCX futures, analyses them each minute, and feeds the Board, MCX, Charts and X-Ray pages.
  *
  * Stocks share the terminal's own data (its price, today's tape, futures OI), so the pages cannot disagree.
  * Everything comes through the one paced Zerodha connection. Before the login the built-in sample is used.
@@ -17,16 +17,14 @@ const { fillGreeks, buildHelper } = require('./options');
 const { INDICES, MCX, MCX_GROUPS } = require('./universe');
 const { Contracts } = require('./contracts');
 const { Alerts, DEFAULTS } = require('./alerts');
-const { PaperBook } = require('./paper');
 const { sampleCandles, sampleExpiries, sampleChain, sampleStep } = require('./sample');
-const { aggregate, dayNo, dayStr, openMinute, isOpen, mcxCloseMinute, squareOffMinute, hhmm, IST_SEC } = require('./sessions');
+const { aggregate, dayNo, dayStr, openMinute, isOpen, mcxCloseMinute, hhmm, IST_SEC } = require('./sessions');
 
 const KEEP_SESSIONS = 10;
 const HISTORY_DAYS = 18; // calendar days that hold at least KEEP_SESSIONS sessions
 const TICK_MS = 10000;
 const SCAN_MS = 60000;
 const QUOTE_MS = 30000;
-const STALE_MS = 3 * 60000; // older prices never fill or stop a paper trade
 const STRIKES_EACH_SIDE = 12;
 const CARD = ['symbol', 'name', 'sector', 'kind', 'ltp', 'change_pct', 'norm_move', 'score', 'bias', 'zone', 'in_zone', 'support', 'resistance', 'stop_liquidity', 'target_liquidity', 'oi', 'trap', 'rvol', 'efficiency', 'vwap', 'lot_size', 'mtf', 'htf_confluence', 'has_volume'];
 const TIMEFRAMES = { 5: 5, 15: 15, 60: 60 };
@@ -47,13 +45,11 @@ class RadarScanner {
     this.dir = dir;
     this.historyDir = path.join(dir, 'radar-history');
     this.contracts = contracts || new Contracts(dir);
-    this.settings = { ...DEFAULTS, paper_eod: true, ...(service.store.getSetting('radar') || {}) };
-    this.paper = new PaperBook(service.store.db, () => service.now());
+    this.settings = { ...DEFAULTS, ...(service.store.getSetting('radar') || {}) };
     this.alerts = new Alerts({ config: () => this.settings, send, now: () => service.now(), onAlert: a => service.broadcast('radar-alert', a) });
     this.results = new Map();
     this.history = new Map(); // stock -> { to: last complete session, bars }
     this.extras = new Map(); // index or commodity -> { bars, quote, oi, oiBase, future, fetchedAt, … }
-    this.optionPrices = new Map(); // key -> { ltp, at }
     this.chains = new Map();
     this.updatedAt = 0;
     this.quotesAt = 0;
@@ -104,7 +100,6 @@ class RadarScanner {
         this.results = new Map();
         this.extras.clear();
         this.chains.clear();
-        this.optionPrices.clear();
         this.alerts.prev.clear();
         this.alerts.prevTop = null;
         this.scanAt = 0;
@@ -116,7 +111,6 @@ class RadarScanner {
         });
         await this.refreshQuotes();
       }
-      this.updatePaper();
       if (this.dirty || Date.now() - this.scanAt >= SCAN_MS) this.scan();
     } finally {
       this.busy = false;
@@ -257,13 +251,13 @@ class RadarScanner {
 
   // ------------------------------------------------------------------ prices
 
-  /** One request for the indices, their futures, the MCX futures and any option held on paper. */
+  /** One request for the indices, their futures, and the MCX futures. */
   async refreshQuotes(force = false) {
     const now = Date.now();
-    if (!this.extras.size && !this.paper.watchKeys().size) return;
+    if (!this.extras.size) return;
     const trading = isOpen('stock', new Date(this.now())) || isOpen('commodity', new Date(this.now()));
     if (!force && now - this.quotesAt < (trading ? QUOTE_MS : 30 * 60000)) return;
-    const keys = new Set(this.paper.active().filter(r => !r.sample && r.instrument === 'OPTION').map(r => r.price_key));
+    const keys = new Set();
     for (const x of this.extras.values()) for (const k of [x.key, ...x.futures.map(f => f.key)]) keys.add(k);
     this.quotesAt = now;
     let q;
@@ -273,7 +267,6 @@ class RadarScanner {
       if (err.status !== 429) this.error = err.message;
       return;
     }
-    for (const [key, v] of Object.entries(q)) this.optionPrices.set(key, { ...this.optionPrices.get(key), ltp: Number(v.last_price) || 0, at: now });
     for (const x of this.extras.values()) {
       const v = q[x.key];
       if (!(v?.last_price > 0)) continue;
@@ -366,27 +359,7 @@ class RadarScanner {
     this.service.broadcast('radar', { updated: this.updatedAt });
   }
 
-  // ------------------------------------------------------------------ paper trades
-
-  updatePaper() {
-    const d = new Date(this.now() + IST_SEC * 1000);
-    const minute = d.getUTCHours() * 60 + d.getUTCMinutes();
-    const events = this.paper.update(r => {
-      if (r.sample !== this.sample) return null; // sample prices never touch live trades, nor the reverse
-      if (this.sample) return { underlying: this.price(r.symbol)?.ltp, option: r.last_price, squareOff: false };
-      const p = this.price(r.symbol);
-      if (!isOpen(r.kind, new Date(this.now())) || !p || Date.now() - p.at > STALE_MS) return null;
-      const o = this.optionPrices.get(r.price_key);
-      return { underlying: p.ltp, option: o && Date.now() - o.at < STALE_MS ? o.ltp : null, squareOff: this.settings.paper_eod && minute >= squareOffMinute(r.kind, dayStr(this.now() / 1000)) };
-    });
-    if (!this.settings.paper) return;
-    const word = { FILLED: 'filled', TARGET: 'hit its target', STOP: 'hit its stop', EOD: 'squared off', CANCELLED: 'cancelled' };
-    for (const { event, row } of events) {
-      const text = event === 'FILLED' ? `At ${row.fill_price} · stop ${row.u_stop}, target ${row.u_target} on ${row.symbol}`
-        : event === 'CANCELLED' ? row.exit_reason : `Closed at ${row.exit_price} · P&L ₹${row.pnl}`;
-      this.alerts.add(row.symbol, `paper${row.id}${event}`, `Paper: ${row.label} ${word[event]}`, text, event === 'STOP' ? -1 : event === 'TARGET' || event === 'FILLED' ? 1 : 0, true);
-    }
-  }
+  // ------------------------------------------------------------------ what the pages read
 
   /** The newest price of a symbol and when it arrived. */
   price(sym) {
@@ -396,44 +369,6 @@ class RadarScanner {
     const s = this.service.state.stocksBySymbol.get(sym);
     return s?.ltp > 0 ? { ltp: s.ltp, at: this.client.lastTickAt || 0 } : null;
   }
-
-  async openPaper(body = {}) {
-    const sym = String(body.symbol || '').toUpperCase();
-    const r = this.results.get(sym);
-    if (!r) throw bad('Unknown symbol');
-    const option = body.instrument === 'OPTION';
-    const market = body.order_type !== 'LIMIT';
-    if (option && !market) throw bad('Options can only be bought at the current price');
-    const tradingNow = this.sample || (isOpen(r.kind, new Date(this.now())) && Boolean(this.price(sym)));
-    if (market && !tradingNow) throw bad(`${r.kind === 'commodity' ? 'MCX' : 'NSE'} is closed. Place a limit order at the zone instead; it waits for the next session.`);
-    let price = this.price(sym)?.ltp || null;
-    let label = sym;
-    const key = option ? String(body.price_key || '') : null;
-    if (option) {
-      const o = this.optionPrices.get(key);
-      if (!o || Date.now() - o.at > STALE_MS || !(o.ltp > 0) || !o.label || o.symbol !== sym) throw bad('This option has no fresh price. Reload the options table and try again.');
-      price = o.ltp;
-      label = o.label;
-    }
-    if (!Number.isInteger(Number(body.qty))) throw bad('Quantity must be a whole number');
-    const units = option || r.kind === 'commodity' ? r.lot_size || 1 : 1; // lots for options and commodities, shares otherwise
-    const id = this.paper.open({
-      symbol: sym, kind: r.kind, instrument: option ? 'OPTION' : 'UNDERLYING', label, price_key: key, direction: body.direction,
-      qty: Number(body.qty) * units, order_type: market ? 'MARKET' : 'LIMIT', u_entry: body.u_entry, u_stop: body.u_stop, u_target: body.u_target, sample: this.sample,
-    }, price);
-    this.dirty = true;
-    return id;
-  }
-
-  closePaper(id) {
-    const r = this.paper.get(id);
-    if (!r) return null;
-    if (r.status === 'OPEN' && r.sample !== this.sample) throw bad(`This trade was opened on ${r.sample ? 'sample' : 'live'} prices, which are not showing now`);
-    const px = r.instrument === 'OPTION' ? this.optionPrices.get(r.price_key)?.ltp : this.price(r.symbol)?.ltp;
-    return this.paper.close(id, px || null);
-  }
-
-  // ------------------------------------------------------------------ what the pages read
 
   card(r) {
     const out = Object.fromEntries(CARD.map(k => [k, r[k]]));
@@ -457,7 +392,7 @@ class RadarScanner {
       sample: this.sample, connected: this.sample ? false : this.client.isConnected(), updated: this.updatedAt, error: this.error,
       ready: this.ofKind('stock').length, total: st.stocksBySymbol.size, loading: this.loading?.total ? { ...this.loading } : null,
       session: sessionDay(this.now()), nse_open: isOpen('stock', now), mcx_open: isOpen('commodity', now) && mcxTrading, mcx_hours: `09:00–${hhmm(close)}`,
-      last_alert: this.alerts.nextId - 1, paper_active: this.paper.active().length,
+      last_alert: this.alerts.nextId - 1,
     };
   }
 
@@ -542,7 +477,6 @@ class RadarScanner {
       if (this.chains.size > 40) this.chains.delete(this.chains.keys().next().value);
       for (const row of chain.rows) {
         for (const cp of ['CE', 'PE']) {
-          if (row[cp]) this.optionPrices.set(row[cp].key, { ltp: row[cp].ltp, at: Date.now(), symbol: sym, label: `${sym} ${exp} ${row.strike} ${cp}` });
         }
       }
     }
@@ -564,12 +498,6 @@ class RadarScanner {
     return { expiry, spot: r.ltp, rows: [...rows.values()] };
   }
 
-  paperSummary() {
-    const out = this.paper.summary();
-    for (const r of out.rows) if (r.status === 'OPEN' || r.status === 'PENDING') r.u_ltp = r.sample === this.sample ? this.results.get(r.symbol)?.ltp ?? null : null;
-    return { ...out, status: this.status(), eod: this.settings.paper_eod };
-  }
-
   // ------------------------------------------------------------------ settings
 
   publicSettings() {
@@ -579,7 +507,7 @@ class RadarScanner {
 
   updateSettings(body = {}) {
     const next = { ...this.settings };
-    for (const k of ['zone', 'trap', 'top', 'paper', 'mcx', 'paper_eod']) if (k in body) next[k] = Boolean(body[k]);
+    for (const k of ['zone', 'trap', 'top', 'trades', 'mcx']) if (k in body) next[k] = Boolean(body[k]);
     for (const [k, max] of [['min_score', 100], ['cooldown_min', 240]]) {
       if (!(k in body)) continue;
       const n = body[k] === '' || body[k] === null ? NaN : Number(body[k]);

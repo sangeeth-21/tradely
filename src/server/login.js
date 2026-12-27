@@ -58,7 +58,7 @@ const page = ({ next, error = '', user = '' }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="robots" content="noindex">
 <title>Sign in · Tradely</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -66,6 +66,7 @@ const page = ({ next, error = '', user = '' }) => `<!doctype html>
 <meta name="theme-color" content="#EEF0F3">
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <style>
+:root { touch-action: pan-x pan-y; }
 *{box-sizing:border-box}
 body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:32px 14px;background:radial-gradient(circle at 12% 6%,#fff 0 90px,transparent 91px),radial-gradient(circle at 12% 6%,#E7EBF0 0 170px,transparent 171px),linear-gradient(180deg,#F6F7F9,#fff);color:#0B0D12;font:500 16px/1.5 Figtree,-apple-system,"Segoe UI",sans-serif}
 main{width:100%;max-width:430px;text-align:center}

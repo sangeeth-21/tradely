@@ -7,6 +7,8 @@
  */
 const { findSignals, minuteOf, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
 const { size, outcome, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
+
+const START = 10000; // rupees every past test starts with
 const { charges, r2 } = require('./fees');
 const { dayNo, dayStr } = require('../radar/sessions');
 
@@ -76,7 +78,7 @@ function netPnl(dir, qty, entry, exit, day) {
 /** The account: one position at a time, the daily and weekly limits, strongest setup first. */
 function replayAccount(setups, cfg = DEFAULTS, { flip = false } = {}) {
   const list = [...setups].sort((a, b) => a.t - b.t || b.score - a.score || a.symbol.localeCompare(b.symbol));
-  let equity = cfg.capital;
+  let equity = START;
   let peak = equity;
   let drawdown = 0;
   let day = null;
@@ -124,7 +126,7 @@ function everySetup(setups, cfg = DEFAULTS) {
   const r = [];
   let gross = 0;
   for (const s of setups) {
-    const { qty } = size({ kind: 'stock', dir: s.dir, entry: s.entry, stop: s.stop, target: s.target }, { equity: cfg.capital, cash: cfg.capital, cfg, day: s.day });
+    const { qty } = size({ kind: 'stock', dir: s.dir, entry: s.entry, stop: s.stop, target: s.target }, { equity: START, cash: START, cfg, day: s.day });
     if (!qty) continue;
     const risk = Math.abs(s.entry - s.stop) * qty;
     r.push(netPnl(s.dir, qty, s.entry, s.exit.price, s.day).net / risk);

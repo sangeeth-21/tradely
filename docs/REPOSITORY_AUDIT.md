@@ -32,8 +32,8 @@ Eleven Claude skills (`bharat-*`), each a folder with a `SKILL.md` and standard-
 
 ## Not done
 
-- **Live trading:** deliberately absent. It needs its own written approval.
+- **Live trading:** added on 27 Dec 2026 at the owner's request, see the README. No real order had been tested by then.
 - **Event and results calendar, India VIX:** no reliable feed is connected.
 - **Option backtests:** Kite does not serve prices of expired contracts.
 - **2027 holidays:** taken from broker calendars that agree, not from NSE's circular. Check them when it is out.
-- **8 to 12 weeks of paper results:** starts now.
+- **8 to 12 weeks of paper results:** skipped by the owner.

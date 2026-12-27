@@ -5,10 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
 const { TredyeFlowService } = require('../src/service/flow-service');
 const { createDashboardServer } = require('../src/server/server');
-const { PaperBook } = require('../src/radar/paper');
 const { Alerts, DEFAULTS } = require('../src/radar/alerts');
 const { parse, Contracts } = require('../src/radar/contracts');
 const { samplesFor, summarise } = require('../src/radar/backtest');
@@ -43,41 +41,6 @@ async function app(t) {
   };
   return { svc, req, base };
 }
-
-const long = { symbol: 'TCS', kind: 'stock', instrument: 'UNDERLYING', label: 'TCS', direction: 'bull', qty: 10, u_entry: 100, u_stop: 95, u_target: 110 };
-
-test('paper: a limit order waits, fills, then exits at its target; a stop costs what it should', () => {
-  const book = new PaperBook(new DatabaseSync(':memory:'));
-  const id = book.open({ ...long, order_type: 'LIMIT' }, 103);
-  const at = (underlying, more = {}) => book.update(() => ({ underlying, option: null, squareOff: false, ...more })).map(e => e.event);
-  assert.deepEqual(at(102), []);
-  assert.deepEqual(at(99.5), ['FILLED']);
-  assert.deepEqual(book.update(() => null), [], 'no fresh price: nothing happens');
-  assert.deepEqual(at(111), ['TARGET']);
-  assert.equal(book.get(id).pnl, 115);
-
-  const short = book.open({ ...long, direction: 'bear', u_stop: 105, u_target: 90, order_type: 'MARKET' }, 100);
-  assert.deepEqual(at(106), ['STOP']);
-  assert.equal(book.get(short).pnl, -60);
-  const { stats } = book.summary();
-  assert.deepEqual([stats.closed, stats.realised, stats.win_rate, stats.curve.map(p => p.value)], [2, 55, 50, [115, 55]]);
-
-  book.open({ ...long, order_type: 'LIMIT' }, 103);
-  assert.deepEqual(at(94), ['CANCELLED'], 'the zone broke before the fill');
-  book.open({ ...long, order_type: 'MARKET' }, 101);
-  assert.deepEqual(at(102, { squareOff: true }), ['EOD']);
-});
-
-test('paper: an option follows the stock’s levels but is priced by its own premium', () => {
-  const book = new PaperBook(new DatabaseSync(':memory:'));
-  const id = book.open({ ...long, direction: 'bear', u_stop: 105, u_target: 90, instrument: 'OPTION', price_key: 'NFO:X', qty: 50, order_type: 'MARKET' }, 20);
-  assert.deepEqual([...book.watchKeys()], ['NFO:X']);
-  book.update(() => ({ underlying: 89, option: 31, squareOff: false }));
-  assert.deepEqual([book.get(id).exit_reason, book.get(id).pnl], ['TARGET', 550], 'a bought put gains when the stock falls');
-  for (const patch of [{ u_stop: 101 }, { u_target: 99 }, { qty: 0 }, { qty: 'x' }, { direction: 'up' }, { u_entry: '' }]) {
-    assert.throws(() => book.open({ ...long, order_type: 'MARKET', ...patch }, 100), e => e.status === 400);
-  }
-});
 
 test('alerts: only on entry, only while trading, not repeated within the gap, and never leaking the token', async () => {
   let now = 1e12;
@@ -143,7 +106,7 @@ test('backtest: no look-ahead, so rewriting every later candle leaves a reading 
 
 test('every radar page, its scripts and its data work before the login, labelled as sample', async t => {
   const { req, base } = await app(t);
-  for (const p of ['board', 'mcx', 'charts', 'xray', 'paper', 'settings']) {
+  for (const p of ['board', 'mcx', 'charts', 'xray', 'settings']) {
     const res = await fetch(`${base}/app/${p}`);
     assert.equal(res.status, 200, p);
     for (const [, url] of (await res.text()).matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)) assert.equal((await fetch(base + url)).status, 200, `${p}: ${url}`);
@@ -165,44 +128,8 @@ test('every radar page, its scripts and its data work before the login, labelled
   const o = (await req('/api/radar/options/NIFTY')).body;
   assert.ok(o.expiries.length && o.helper.lot_size > 0);
   assert.equal((await req('/api/radar/backtest')).body.ok, false);
-});
-
-test('paper routes: open, close, delete, and clear refusals', async t => {
-  const { svc, req } = await app(t);
-  const ltp = svc.radar.results.get('NIFTY').ltp;
-  const order = { symbol: 'NIFTY', direction: 'bull', qty: 2, order_type: 'MARKET', u_entry: ltp, u_stop: ltp * 0.99, u_target: ltp * 1.02 };
-  const { body } = await req('/api/radar/paper', 'POST', order);
-  assert.equal((await req(`/api/radar/paper/${body.id}`, 'DELETE')).status, 404, 'an open trade cannot be deleted');
-  assert.equal((await req('/api/radar/paper')).body.rows[0].sample, true);
-  assert.equal((await req(`/api/radar/paper/${body.id}/close`, 'POST', {})).body.status, 'CLOSED');
-  assert.equal((await req(`/api/radar/paper/${body.id}`, 'DELETE')).status, 200);
-  for (const bad of [{ symbol: 'NOPE' }, { qty: 1.5 }, { qty: '' }, { u_stop: ltp * 1.1 }, { instrument: 'OPTION', price_key: 'x' }]) {
-    const r = await req('/api/radar/paper', 'POST', { ...order, ...bad });
-    assert.equal(r.status, 400, JSON.stringify(bad));
-    assert.ok(r.body.error);
-  }
-  assert.equal((await req('/api/radar/paper/abc/close', 'POST', {})).status, 404);
-});
-
-test('sample trades and live trades never touch each other', async t => {
-  const { svc } = await app(t);
-  const { radar } = svc;
-  const ltp = radar.results.get('NIFTY').ltp;
-  const id = radar.paper.open({ ...long, symbol: 'NIFTY', kind: 'index', order_type: 'MARKET', u_entry: ltp, u_stop: ltp * 0.5, u_target: ltp * 0.9 + ltp, sample: false }, ltp);
-  radar.updatePaper();
-  assert.equal(radar.paper.get(id).status, 'OPEN');
-  assert.throws(() => radar.closePaper(id), /live prices/);
-});
-
-test('an option held on paper keeps its name when prices refresh, so it can be bought again', async t => {
-  const { svc } = await app(t);
-  const { radar } = svc;
-  radar.optionPrices.set('NFO:X', { ltp: 10, at: 0, symbol: 'TCS', label: 'TCS X' });
-  radar.paper.open({ ...long, instrument: 'OPTION', price_key: 'NFO:X', order_type: 'MARKET' }, 10);
-  const client = { fetchQuotesByKeys: async keys => Object.fromEntries(keys.map(k => [k, { last_price: 12 }])) };
-  Object.defineProperty(radar, 'client', { value: client });
-  await radar.refreshQuotes(true);
-  assert.deepEqual({ ...radar.optionPrices.get('NFO:X'), at: 0 }, { ltp: 12, at: 0, symbol: 'TCS', label: 'TCS X' });
+  const chart = await req('/api/radar/chart/NIFTY');
+  assert.deepEqual([chart.status, chart.body.open], [200, true]);
 });
 
 test('radar settings are checked, survive a restart, and never send the Telegram token back', async t => {
@@ -231,7 +158,7 @@ test('another website cannot change anything here', async t => {
 test('addresses: short ones lead to the page, wrong ones show a page with the menu, a failed login leads back', async t => {
   const { base } = await app(t);
   const get = (url, accept = 'text/html') => fetch(base + url, { redirect: 'manual', headers: { accept } });
-  for (const p of ['board', 'mcx', 'charts', 'xray', 'paper', 'orderblock', 'learning', 'community', 'feedback']) {
+  for (const p of ['board', 'mcx', 'charts', 'xray', 'orderblock', 'learning', 'community', 'feedback']) {
     const res = await get(`/${p}?s=TCS`);
     assert.deepEqual([res.status, res.headers.get('location')], [302, `/app/${p}?s=TCS`]);
     assert.equal((await get(`/app/${p}/`)).status, 200);

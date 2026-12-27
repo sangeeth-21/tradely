@@ -11,10 +11,10 @@
   const full = t => new Date(t).toLocaleString('en-IN', { ...IST, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
   const rs = v => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}₹${inr(Math.abs(v), 2)}`);
   const pl = v => `<span class="${tone(v)}">${v > 0 ? '+' : ''}${rs(v)}</span>`;
-  const WHY = { TARGET: 'Target hit', STOP: 'Stop hit', EOD: 'Closed at 15:15', CLAUDE: 'Claude closed it', MANUAL: 'Closed by you', LATE: 'Closed late' };
+  const WHY = { TARGET: 'Target hit', STOP: 'Stop hit', EOD: 'Closed at 15:15', CLAUDE: 'Claude closed it', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
   const RULE = { breakout: 'Opening breakout', zone: 'Order-block zone' };
 
-  page.innerHTML = `<div class="head"><div><h1>AI Trader <span class="tag a" style="vertical-align:middle">Paper money</span></h1><p class="muted" id="activity">Loading…</p></div>
+  page.innerHTML = `<div class="head"><div><h1>AI Trader <span class="tag g" style="vertical-align:middle">Real money</span></h1><p class="muted" id="activity">Loading…</p></div>
       <div class="tools"><button class="btn" id="stop"></button></div></div>
     <div id="notice"></div><div id="hero"></div><div class="stats" id="stats"></div>
     <div class="tools" style="margin-bottom:16px"><span class="seg scrollseg" id="tabs" role="group" aria-label="Section">${TABS.map(([v, t]) => `<button type="button" value="${v}">${t}</button>`).join('')}</span></div>
@@ -37,7 +37,7 @@
 
   function head() {
     const { account: a, stats: t, accounts: c } = s;
-    $('activity').textContent = s.enabled || s.blocked ? s.activity : 'Switched off. Turn it on to let Claude trade with paper money.';
+    $('activity').textContent = s.enabled || s.blocked ? s.activity : 'Switched off. Turn it on to let Claude trade with the money in your Zerodha account.';
     $('stop').textContent = s.killed ? 'Release emergency stop' : 'Emergency stop';
     $('stop').classList.toggle('danger', !s.killed);
     const box = (text, extra = '', cls = '') => `<div class="banner ${cls}"><span>${text}</span>${extra}</div>`;
@@ -69,12 +69,12 @@
         ])}</section>
         <section class="panel"><header><h2>Accounts</h2><button class="btn small" id="testClaude">Test Claude</button></header>${kv([
           ['Claude', c.claude ? (c.claude.ok ? `${c.claude.via === 'key' ? 'Connected with an API key' : 'Signed in'}${c.claude.plan ? ` · ${esc(c.claude.plan)} plan` : ''}` : 'Not ready') : 'Checking…'], ['Model', esc(s.models[s.settings.model])],
-          ['Zerodha', c.zerodha.connected ? 'Connected, read only' : 'Not connected'], c.zerodha.funds && ['Funds available', rs(c.zerodha.funds.cash)], ['Real orders', 'Not possible in this app'],
+          ['Zerodha', c.zerodha.connected ? 'Connected' : 'Not connected'], c.zerodha.funds && ['Funds available', rs(c.zerodha.funds.cash)], ['Orders', s.blocked ? 'Off on this computer' : c.zerodha.orders_allowed ? 'Allowed' : 'Not allowed yet'],
         ])}</section>
         <section class="panel"><header><h2>Limits</h2><a class="link" href="#settings" data-tab="settings">Change</a></header>${kv([
           ['Risk per trade', rs(s.limits.risk)], ['Daily loss limit', rs(s.limits.day)], ['Weekly loss limit', rs(s.limits.week)], ['Trades today', `${s.account.trades_today} of ${s.settings.max_trades}`], ['Losses in a row', `${s.account.losses_in_row} of ${s.settings.max_losses}`],
         ])}</section></div>
-        <section class="panel"><header><h2>Balance</h2><span class="muted" style="font-size:12px">After every trade, charges included</span></header>${curve(s.stats.curve, s.account.capital, 'Paper balance')}</section>
+        <section class="panel"><header><h2>Balance</h2><span class="muted" style="font-size:12px">After every trade, with estimated charges</span></header>${curve(s.stats.curve, s.account.capital, 'Wallet with results')}</section>
         <section class="panel"><header><h2>Latest activity</h2></header>${list(events.slice(0, 12))}</section>`;
     },
 
@@ -92,7 +92,7 @@
       const mark = c => `<li class="${c.ok ? '' : 'no'}"><b>${c.ok ? '✓' : '✗'} ${esc(c.name)}</b> <span class="muted">${esc(c.detail)}</span></li>`;
       return `<section class="panel"><header><h2>What Claude said</h2></header>${d.decisions.length ? d.decisions.map(x => `<details class="dec"><summary><span class="muted num">${when(x.at)}</span> <b>${x.error ? 'No answer' : x.kind === 'ENTRY' ? (x.output.entry_id ? `Chose ${esc(x.output.entry_id.split('-')[0])} (confidence ${x.output.confidence})` : 'Passed') : x.kind === 'REVIEW' ? (x.output.exit_ids.length ? 'Asked to close early' : 'Kept the position') : 'Day review'}</b> <span>${esc(x.error || x.output.reason || x.output.summary)}</span></summary>${x.output?.market_view ? `<p>${esc(x.output.market_view)}</p>` : ''}<p class="muted">Setups shown: ${x.input.setups.map(q => esc(`${q.instrument} (${RULE[q.strategy] || q.strategy}, strength ${q.strength})`)).join(', ') || 'none'}${x.ms ? ` · answered in ${(x.ms / 1000).toFixed(1)} s` : ''}</p></details>`).join('') : '<div class="empty">Claude is asked only when a setup passes every limit.</div>'}</section>
         <section class="panel"><header><h2>Risk checks</h2><span class="muted" style="font-size:12px">Code, not AI. A refusal is final.</span></header>${d.checks.length ? d.checks.map(x => `<details class="dec"><summary><span class="muted num">${when(x.at)}</span> <b class="${x.approved ? 'up' : 'down'}">${x.approved ? 'Passed' : 'Refused'}</b> <span>${esc(x.signal.label)} · ${RULE[x.signal.strategy]}${x.stage === 'FINAL' ? ' · final check' : ''}${x.approved ? '' : ` · ${esc(x.result.checks.filter(c => !c.ok).map(c => c.name.toLowerCase()).join(', '))}`}</span></summary><ul class="checks">${x.result.checks.map(mark).join('')}</ul></details>`).join('') : '<div class="empty">No setups checked yet.</div>'}</section>
-        <section class="panel"><header><h2>Orders</h2></header>${d.orders.length ? `<div class="scroll"><table class="t"><thead><tr><th>Time</th><th class="l">Order</th><th>Asked</th><th>Filled</th><th>Price</th><th class="l">Status</th><th class="l">Note</th></tr></thead><tbody>${d.orders.map(o => `<tr><td>${when(o.at)}</td><td class="l">${o.side === 'BUY' ? 'Buy' : 'Sell'} ${esc(o.key.split(':')[1])}</td><td>${o.qty}</td><td>${o.filled}</td><td>${px(o.price)}</td><td class="l">${esc(o.status.toLowerCase())}</td><td class="l">${esc(o.note || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No paper orders yet.</div>'}</section>
+        <section class="panel"><header><h2>Orders</h2></header>${d.orders.length ? `<div class="scroll"><table class="t"><thead><tr><th>Time</th><th class="l">Order</th><th>Asked</th><th>Filled</th><th>Price</th><th class="l">Status</th><th class="l">Note</th></tr></thead><tbody>${d.orders.map(o => `<tr><td>${when(o.at)}</td><td class="l">${o.side === 'BUY' ? 'Buy' : 'Sell'} ${esc(o.key.split(':')[1])}</td><td>${o.qty}</td><td>${o.filled}</td><td>${px(o.price)}</td><td class="l">${esc(o.status.toLowerCase())}</td><td class="l">${esc(o.note || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No orders yet.</div>'}</section>
         <section class="panel"><header><h2>Full log</h2></header>${list(d.events)}</section>`;
     },
 
@@ -107,7 +107,7 @@
         <p class="muted" style="margin-top:8px">Taken one by one, ${inr(t.every.n, 0)} setups made ${t.every.grossR}× the risk before charges and slippage, and ${t.every.avgR}× after them. Charges are the main problem at this account size.</p>
         <div style="margin-top:14px">${curve(t.curve.map(p => ({ value: 10000 + p.value })), 10000, 'Tested balance')}</div>
         <div class="scroll"><table class="t"><thead><tr><th></th><th colspan="2">First half</th><th colspan="2">Next quarter</th><th colspan="2">Last quarter</th><th>All</th><th>Won</th><th>Deepest fall</th><th>Charges and slippage</th></tr></thead><tbody>${[...t.rows, ...(t.margins || []), t.baseline].map(r => `<tr class="${r === main ? 'rec' : ''}"><td><b>${esc(r.name)}</b></td>${cell(r.train)}${cell(r.validation)}${cell(r.test)}<td>${pl(r.all.net)}</td><td>${r.all.win ?? '—'}%</td><td>${r.all.drawdown}%</td><td>${rs(r.all.cost)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="note">Each pair is the number of trades and the result. The highlighted rules find the trades. The “Sell at” rows use the same trades with your kind of margins. Claude’s own choice and the index options are not in this test: past option prices are not available, and Claude may already know past days. Only the paper record from now on can show whether Claude helps. Repeat with <code>npm run backtest:radar</code>, then <code>npm run backtest:agent</code>.</p></section>`;
+        <p class="note">Each pair is the number of trades and the result. The highlighted rules find the trades. The “Sell at” rows use the same trades with your kind of margins. Claude’s own choice is not in this test, because it may already know past days. Only the record from now on can show whether Claude helps. Repeat with <code>npm run backtest:radar</code>, then <code>npm run backtest:agent</code>.</p></section>`;
     },
 
     async settings() {
@@ -115,12 +115,10 @@
       const R = s.ranges;
       const num = (k, label, step = 1) => `<label>${label}<input name="${k}" type="number" step="${step}" min="${R[k]?.[0] ?? 0}" max="${R[k]?.[1] ?? 100}" value="${c[k]}" required inputmode="decimal"></label>`;
       return `<section class="panel"><header><h2>Settings</h2></header><form class="form" id="form">
-        ${num('capital', 'Starting paper balance ₹')}${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
+        ${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
         <label>Claude model<select name="model">${Object.entries(s.models).map(([k, v]) => `<option value="${k}"${k === c.model ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
-        <label class="wide checkline"><input type="checkbox" name="stocks"${c.stocks ? ' checked' : ''}> F&amp;O stocks, bought or sold short during the day, without leverage</label>
-        <label class="wide checkline"><input type="checkbox" name="options"${c.options ? ' checked' : ''}> NIFTY and BANKNIFTY options, buying only. One lot rarely fits a small balance, and is refused when it does not.</label>
         <div class="wide row"><button class="btn main">Save</button></div></form>
-        <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. For trades it answers at most 80 short requests a day and receives market numbers only. The chat answers up to 60 messages a day and also sees your balances and trades, so it can answer about them. Claude never gets your Zerodha login or keys, and has no way to place an order.</p></section>`;
+        <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. For trades it answers at most 80 short requests a day and receives market numbers only. The chat answers up to 60 messages a day and also sees your balances and trades, so it can answer about them. Claude never gets your Zerodha login or keys. It only names a setup; the code checks the limits and places the order.</p></section>`;
     },
   };
   const NAMES = { ENTRY: 'Opened', EXIT: 'Closed', SKIP: 'No trade', REFUSED: 'Refused', ORDER: 'Order', CLAUDE: 'Claude', REPORT: 'Day review', SETTINGS: 'Setting', RESTART: 'Restart', LOGIN: 'Zerodha', FEED: 'Prices', ERROR: 'Error' };
@@ -171,7 +169,7 @@
   $('view').addEventListener('click', ev => {
     const { id } = ev.target;
     if (ev.target.dataset.tab) { ev.preventDefault(); go(ev.target.dataset.tab); }
-    if (id === 'closeAll') act(() => api('/api/agent/close', 'POST', {}), r => (r.closed ? 'Position closed.' : 'No price just now. Try again.'));
+    if (id === 'closeAll') act(() => api('/api/agent/close', 'POST', {}), r => (r.closed ? 'Sell order sent to Zerodha.' : 'Zerodha did not take the order. Trying again.'));
     if (id === 'more') { shown += 50; load(true); }
     if (id === 'testClaude') {
       ev.target.disabled = true;

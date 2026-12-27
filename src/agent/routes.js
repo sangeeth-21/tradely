@@ -22,10 +22,11 @@ function mountAgent(app, agent) {
     // a leading = + - @ in text would run as a formula in a spreadsheet
     const cell = v => (typeof v === 'number' ? v : `"${String(v ?? '').replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`);
     const rows = agent.history().map(t => ({ ...t, side: t.dir > 0 ? 'BUY' : 'SELL', opened_at: new Date(t.opened_at).toISOString(), closed_at: new Date(t.closed_at).toISOString() }));
-    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="paper-trades.csv"' });
+    res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="trades.csv"' });
     res.send([cols.join(','), ...rows.map(r => cols.map(c => cell(r[c])).join(','))].join('\r\n'));
   });
-  app.post('/api/agent/enabled', wrap(req => agent.setEnabled(req.body?.on === true)));
+  app.post('/api/agent/enabled', wrap(req => agent.setEnabled(req.body?.on === true, req.body?.real === true)));
+  app.post('/api/agent/allow-orders', wrap(() => agent.askPermission()));
   app.post('/api/agent/stop', wrap(req => agent.setKilled(req.body?.on === true)));
   app.post('/api/agent/close', wrap(async () => ({ closed: await agent.closeAll() })));
   app.post('/api/agent/settings', wrap(req => agent.updateSettings(req.body)));

@@ -10,7 +10,6 @@
     ['TRADE', '/app/daytrader', 'Day Trader', '<circle cx="12" cy="13" r="7.500"/><path d="M12 9v4l3 2M9.500 2.500h5"/>'],
     ['TRADE', '/app/trader', 'AI Trader', '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4m-3 9h.01M15 13h.01M9.5 16h5M2.5 12v3m19-3v3"/>'],
     ['TRADE', '/app/skills', 'Skills', '<path d="M12 3l2.500 5.500L20 11l-5.500 2.500L12 19l-2.500-5.500L4 11l5.500-2.500zM19 17v4m-2-2h4"/>'],
-    ['TRADE', '/app/paper', 'Paper', '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7m-7 4h4"/>'],
     ['ACCOUNT', '/app/settings', 'Settings', '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/>'],
   ];
   var MAIN = ['/', '/app/board', '/app/charts', '/app/trader']; // always on the phone's bar; the rest is under More

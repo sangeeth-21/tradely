@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** The radar's data for the Board, MCX, Charts, X-Ray, Paper and Settings pages, under /api/radar. */
+/** The radar's data for the Board, MCX, Charts, X-Ray and Settings pages, under /api/radar. */
 function mountRadar(app, radar) {
   const wrap = fn => async (req, res, next) => {
     try {
@@ -23,10 +23,7 @@ function mountRadar(app, radar) {
   app.get('/api/radar/symbols', wrap(() => radar.symbols()));
   app.get('/api/radar/chart/:symbol', wrap(req => radar.chart(req.params.symbol, req.query)));
   app.get('/api/radar/options/:symbol', wrap(req => radar.options(req.params.symbol, String(req.query.expiry || ''))));
-  app.get('/api/radar/paper', wrap(() => radar.paperSummary()));
-  app.post('/api/radar/paper', wrap(async req => ({ ok: true, id: await radar.openPaper(req.body) })));
-  app.post('/api/radar/paper/:id/close', wrap(req => radar.closePaper(id(req))));
-  app.delete('/api/radar/paper/:id', wrap(req => (radar.paper.remove(id(req)) ? { ok: true } : null)));
+
   app.get('/api/radar/alerts', wrap(req => ({ items: radar.alerts.since(Number(req.query.since) || 0).slice(-60), last_id: radar.alerts.nextId - 1 })));
   app.post('/api/radar/alerts/test', wrap(async () => {
     const a = radar.alerts.add('TEST', 'test', 'Test alert', 'Alerts are working.', 1, true);

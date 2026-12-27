@@ -7,7 +7,7 @@ const path = require('node:path');
 const { gunzipSync } = require('node:zlib');
 const { analyze } = require('../src/radar/analysis');
 const { bs, impliedVol, buildHelper, fillGreeks } = require('../src/radar/options');
-const { aggregate, isOpen, squareOffMinute, mcxCloseMinute } = require('../src/radar/sessions');
+const { aggregate, isOpen, mcxCloseMinute } = require('../src/radar/sessions');
 
 const golden = JSON.parse(gunzipSync(fs.readFileSync(path.join(__dirname, 'fixtures', 'radar-golden.json.gz'))));
 const input = x => ({ ...x.in, symbol: x.out.symbol, name: '', sector: 'Other', lot_size: 50, candles: x.in.candles.map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v })) });
@@ -61,7 +61,6 @@ test('sessions: exchange hours, the later winter MCX close, and larger candles',
   assert.equal(isOpen('stock', at('2026-12-27T10:00:00')), false, 'Sunday');
   assert.equal(isOpen('commodity', at('2026-12-24T20:00:00')), true);
   assert.notEqual(mcxCloseMinute('2026-07-01'), mcxCloseMinute('2026-12-24'));
-  assert.equal(squareOffMinute('stock', '2026-12-24'), 15 * 60 + 20);
   const t = at('2026-12-24T09:15:00') / 1000;
   const bars = [0, 1, 2, 3].map(i => ({ t: t + i * 300, o: 10 + i, h: 20 + i, l: 5 - i, c: 11 + i, v: 10 }));
   assert.deepEqual(aggregate(bars, 15, 555).map(b => [b.t, b.o, b.h, b.l, b.c, b.v]), [[t, 10, 22, 3, 13, 30], [t + 900, 13, 23, 2, 14, 10]]);

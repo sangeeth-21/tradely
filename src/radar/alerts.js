@@ -1,12 +1,12 @@
 'use strict';
 
-/** Zone, trap and top-5 alerts after each scan, plus paper-trade events. Ported from BlockRadar's alerts.py (MIT). */
+/** Zone, trap and top-5 alerts after each scan, plus the AI Trader's buys and sells. Ported from BlockRadar's alerts.py (MIT). */
 const DEFAULTS = {
   min_score: 60, // stocks at least this strong (indices always count)
   zone: true, // price entered the trade zone
   trap: true, // a new liquidity trap
   top: false, // entered the top 5 of its side
-  paper: true, // paper-trade fills, stops and targets
+  trades: true, // the AI Trader bought or sold
   mcx: true, // zone and trap alerts for commodities
   cooldown_min: 20, // the same alert for the same symbol at most once in this many minutes
   telegram_token: '',

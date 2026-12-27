@@ -7,7 +7,6 @@
 const { charges, r2 } = require('./fees');
 
 const DEFAULTS = {
-  capital: 10000,
   risk_pct: 1, // of equity, per trade
   daily_loss_pct: 2,
   weekly_loss_pct: 5,
@@ -20,7 +19,7 @@ const DEFAULTS = {
   loss_pct: 1.5,
 };
 /** What the Settings form accepts: [lowest, highest]. */
-const LIMITS = { capital: [1000, 10000000], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
+const LIMITS = { risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
 const SLIPPAGE = { stock: 0.0003, option: 0.005 }; // on each side, on top of the spread
 const MAX_SPREAD = { stock: 0.0015, option: 0.015 };
 const MAX_QUOTE_AGE = 15000; // since we received it
@@ -46,9 +45,9 @@ function withMargins(t, cfg, entry = t.entry) {
 }
 
 /** What the margins mean on a ₹1,000 stock with this account, and why they could never pass the gate, if so. */
-function marginExample(cfg, day) {
+function marginExample(cfg, day, equity = 10000) {
   const t = withMargins({ kind: 'stock', dir: 1, entry: 1000, lot: 1 }, { ...cfg, exit_mode: 'percent' });
-  const { qty } = size(t, { equity: cfg.capital, cash: cfg.capital, cfg, day });
+  const { qty } = size(t, { equity, cash: equity, cfg, day });
   const { loss, gain } = outcome('stock', 1, qty || 1, t.entry, t.stop, t.target, day);
   const rr = r2(gain / loss);
   const cost = (loss - (t.entry - t.stop) * (qty || 1)) / loss;
@@ -83,6 +82,7 @@ function evaluate(t, s, quote) {
   const rs = v => `₹${Math.round(v).toLocaleString('en-IN')}`;
   const { cfg } = s;
   check('Agent switched on', s.enabled && !s.killed, s.killed ? 'The emergency stop is on' : s.enabled ? 'On' : 'Off');
+  check('NSE stock', t.kind === 'stock', 'Real orders are for NSE stocks only');
   check('Live data', s.live, s.live ? 'Zerodha connected' : 'No live Zerodha data');
   check('Trading time', s.marketOpen && s.minute >= s.firstEntry && s.minute <= s.lastEntry, 'New trades only 09:30 to 14:45 on a trading day');
   check('Trades today', s.tradesToday < cfg.max_trades, `${s.tradesToday} of ${cfg.max_trades}`);

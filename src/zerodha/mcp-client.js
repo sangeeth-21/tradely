@@ -737,7 +737,7 @@ class ZerodhaMcpClient {
     }, Math.max(0, this._nextSlotAt - Date.now()));
   }
 
-  async _callTool(candidates, argsOrBuilder, { urgent = false } = {}) {
+  async _callTool(candidates, argsOrBuilder, { urgent = false, orders = false } = {}) {
     await this._requestSlot(urgent);
     if (this.rateLimitedUntil && Date.now() < this.rateLimitedUntil) {
       const err = new Error(
@@ -749,7 +749,7 @@ class ZerodhaMcpClient {
     }
     try {
       this._sentCount += 1;
-      const result = await this.transport.callTool(candidates, argsOrBuilder);
+      const result = await this.transport.callTool(candidates, argsOrBuilder, { orders });
       if (this.transport?.sessionId) {
         this.sessionId = this.transport.sessionId;
       }
@@ -1219,6 +1219,28 @@ class ZerodhaMcpClient {
     const eq = (res?.data || res)?.equity;
     const rupees = v => Number(v) || 0;
     return eq ? { net: rupees(eq.net), cash: rupees(eq.available?.live_balance ?? eq.available?.cash), opening: rupees(eq.available?.opening_balance), used: rupees(eq.utilised?.debits) } : null;
+  }
+
+  /** Kite's `orders` tool. Only src/agent/broker.js uses it; `changes` marks a request that places, modifies or cancels. */
+  async ordersTool(args, { changes = false } = {}) {
+    if (!this.isConnected()) throw new Error('Zerodha is not connected');
+    await this.transport.ensureInitialized();
+    return this._callTool(['orders'], args, { urgent: true, orders: changes });
+  }
+
+  /** The net positions Zerodha holds now. */
+  async fetchPositions() {
+    await this.transport.ensureInitialized();
+    const res = await this._callTool(['portfolio'], { mode: 'positions', limit: 500 }, { urgent: true });
+    if (!res || !('data' in res)) throw new Error('Zerodha did not send the positions');
+    return (res.data || []).filter(p => p.view !== 'day');
+  }
+
+  /** The smallest price step of an NSE stock: an order at any other price is refused. */
+  async fetchTickSize(symbol) {
+    await this.transport.ensureInitialized();
+    const res = await this._callTool(['market'], { mode: 'search', search_mode: 'get_by_tradingsymbol', query: symbol, exchange: 'NSE', tradingsymbol: symbol, verbosity: 'full', limit: 2 }, { urgent: true });
+    return Number((res?.data || []).find(x => x.tradingsymbol === symbol && x.exchange === 'NSE')?.tick_size) || null;
   }
 
   async fetchDailyCandlesByKey(key, from, to) {

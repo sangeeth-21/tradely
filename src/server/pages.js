@@ -33,7 +33,6 @@ const PAGES = [
   { paths: ['/app/daytrader'], title: 'Day Trader', script: 'daytrader.js', radar: true },
   { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true, hero: true },
   { paths: ['/app/skills'], title: 'Skills', script: 'skills.js', radar: true },
-  { paths: ['/app/paper'], title: 'Paper', script: 'paper.js', radar: true },
   { paths: ['/app/learning'], title: 'Learning', script: 'learning.js' },
   { paths: ['/app/community'], title: 'Community', script: 'notes.js' },
   { paths: ['/app/feedback'], title: 'Feedback', script: 'notes.js' },
@@ -42,7 +41,7 @@ const PAGES = [
 // addresses people type or remember, sent on to the real page
 const SHORT_PATHS = {
   '/home': '/',
-  ...Object.fromEntries(['orderblock', 'board', 'mcx', 'charts', 'xray', 'daytrader', 'trader', 'skills', 'paper', 'learning', 'community', 'feedback'].map(p => [`/${p}`, `/app/${p}`])),
+  ...Object.fromEntries(['orderblock', 'board', 'mcx', 'charts', 'xray', 'daytrader', 'trader', 'skills', 'learning', 'community', 'feedback'].map(p => [`/${p}`, `/app/${p}`])),
 };
 
 const NOT_FOUND = {
@@ -55,7 +54,7 @@ function renderPage({ title, script = '', bodyClass = '', body = '', radar = fal
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="color-scheme" content="light">
 <title>${title} · Tradely</title>
 <script src="/splash.js"></script>

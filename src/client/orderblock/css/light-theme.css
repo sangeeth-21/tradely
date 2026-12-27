@@ -328,3 +328,6 @@
 :root[data-theme=light] #stack .sheet{border-radius:26px 26px 0 0;border-color:var(--hair)}
 :root[data-theme=light] #stack.phside .phsheet{border-radius:26px 0 0 0}
 :root[data-theme=light] #stack.phside .phsheet.dockl{border-radius:0 26px 0 0}
+
+/* no pinch or double-tap zoom: iPhones ignore the viewport tag */
+:root { touch-action: pan-x pan-y; }

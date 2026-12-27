@@ -210,7 +210,7 @@ class DayTrader {
     return { ...out, sim: this.sims.get(key) };
   }
 
-  /** Shares for the AI Trader's paper account and its risk limit, charges included. */
+  /** Shares for the Zerodha wallet and the AI Trader's risk limit, charges included. */
   sizeOf(plan, day) {
     const { equity, cash } = this.service.agent.account();
     const cfg = this.service.agent.settings;

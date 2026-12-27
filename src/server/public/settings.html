@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <title>Settings · Tradely</title>
   <script src="/splash.js"></script>
@@ -124,7 +124,7 @@
 
     <section class="card-section" id="alertsSection" aria-labelledby="alertsHeading">
       <div class="card-head">
-        <h2 id="alertsHeading">Alerts &amp; Paper Trading</h2>
+        <h2 id="alertsHeading">Alerts</h2>
         <button type="button" id="alertsTestBtn" class="btn-ui">Send test alert</button>
       </div>
       <form id="alertsForm" novalidate>
@@ -133,8 +133,7 @@
           <label><input type="checkbox" name="trap"> A liquidity trap appears</label>
           <label><input type="checkbox" name="top"> A stock enters the top 5</label>
           <label><input type="checkbox" name="mcx"> Include MCX commodities</label>
-          <label><input type="checkbox" name="paper"> A paper trade fills, or hits its stop or target</label>
-          <label><input type="checkbox" name="paper_eod"> Square off paper trades before the close</label>
+          <label><input type="checkbox" name="trades"> The AI Trader buys or sells</label>
           <label><input type="checkbox" id="alertSound"> Play a sound in this browser</label>
           <label><input type="checkbox" id="alertDesktop"> Show desktop pop-ups in this browser</label>
         </div>

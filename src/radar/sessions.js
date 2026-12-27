@@ -36,9 +36,6 @@ const isOpen = (kind, date = new Date()) => (kind === 'commodity' ? mcxOpen(date
 
 const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
-/** Minute of the day when open paper trades are squared off: 15:20 for NSE, 10 minutes before the MCX close. */
-const squareOffMinute = (kind, day) => (kind === 'commodity' ? mcxCloseMinute(day) - 10 : 15 * 60 + 20);
-
 /** Groups 5-minute candles into `minutes` candles that start at the session open. */
 function aggregate(candles, minutes, openMin = 555) {
   if (minutes <= 5) return candles;
@@ -64,4 +61,4 @@ function aggregate(candles, minutes, openMin = 555) {
   return out;
 }
 
-module.exports = { IST_SEC, BAR_SEC, dayNo, dayStr, openMinute, mcxCloseMinute, mcxOpen, isOpen, hhmm, squareOffMinute, aggregate };
+module.exports = { IST_SEC, BAR_SEC, dayNo, dayStr, openMinute, mcxCloseMinute, mcxOpen, isOpen, hhmm, aggregate };

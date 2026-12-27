@@ -159,5 +159,4 @@ test('day trader page: works on sample data, refuses unknown stocks and places n
   assert.equal((await get('/api/day/news/NOPE')).status, 404);
   assert.equal((await get(`/api/day/news/${encodeURIComponent(scan.breakouts[0].symbol)}`)).body.items.length, 1);
   assert.equal((await get('/app/daytrader')).status, 200);
-  assert.equal(svc.radar.paper.active().length, 0);
 });

@@ -10,7 +10,7 @@ const { createDashboardServer } = require('../src/server/server');
 const { assertReadOnly, McpTransportClient } = require('../src/zerodha/mcp-transport');
 const { charges } = require('../src/agent/fees');
 const { size, outcome, withMargins, DEFAULTS } = require('../src/agent/risk');
-const { readQuote, fill, fillExit } = require('../src/agent/broker');
+const { ZerodhaBroker, toTick, zerodhaUrl } = require('../src/agent/broker');
 const { findSignals } = require('../src/agent/signals');
 const Anthropic = require('@anthropic-ai/sdk');
 const { askApi } = require('../src/agent/claude');
@@ -26,9 +26,63 @@ const setup = (more = {}) => ({
   score: 80, change_pct: 1, rvol: 2, m15: 1, h1: 1, reasons: ['test'], ...more,
 });
 
+/** A stand-in for Zerodha's order desk. No test ever reaches the real one. `lose` drops the answer to the next request. */
+function exchange(x) {
+  const z = { orders: [], held: 0, permitted: true, sent: [], lose: null, refuse: null };
+  const depth = () => x.quote?.qty ?? 5000;
+  const [bid, ask] = [() => x.price * 0.9998, () => x.price * 1.0002];
+  const fill = (o, qty) => {
+    const sign = o.transaction_type === 'BUY' ? 1 : -1;
+    const was = z.held;
+    o.average_price = Math.round((sign > 0 ? ask() : bid()) * 100) / 100;
+    o.filled_quantity = qty;
+    z.held += sign * qty;
+    assert.ok(was === 0 || Math.abs(z.held) < Math.abs(was), 'an exit never sells more than is held');
+  };
+  z.trade = () => {
+    for (const o of z.orders.filter(q => q.status === 'TRIGGER PENDING')) {
+      const hit = o.transaction_type === 'SELL' ? x.price <= o.trigger_price : x.price >= o.trigger_price;
+      if (hit) { fill(o, o.quantity); o.status = 'COMPLETE'; }
+    }
+  };
+  z.tool = async (args, { changes = false } = {}) => {
+    if (args.mode === 'permissions') return { future_orders_allowed: z.permitted };
+    if (args.mode === 'list') return { data: z.orders.map(o => ({ ...o })) };
+    assert.ok(changes, 'an order request is marked as one');
+    z.sent.push(args);
+    if (z.refuse?.(args)) throw Object.assign(new Error('RMS: margin exceeds'), { mcpError: true });
+    if (!z.permitted) return { status: 'approval_required', approval_id: 'a', approval_url: 'https://mcp.kite.trade/approve/a' };
+    const lost = z.lose;
+    z.lose = null;
+    if (lost === 'before') throw new Error('timeout');
+    let o;
+    if (args.mode === 'place') {
+      o = { ...args, order_id: String(z.orders.length + 1), status: 'OPEN', filled_quantity: 0, average_price: 0 };
+      z.orders.push(o);
+      if (args.order_type === 'SL-M') o.status = 'TRIGGER PENDING';
+      else if (args.order_type === 'LIMIT') {
+        const reach = args.transaction_type === 'BUY' ? args.price >= ask() : args.price <= bid();
+        const qty = reach ? Math.min(args.quantity, depth()) : 0;
+        if (qty) fill(o, qty);
+        o.status = qty === args.quantity ? 'COMPLETE' : 'CANCELLED';
+      } else { fill(o, args.quantity); o.status = 'COMPLETE'; }
+    } else {
+      o = z.orders.find(q => q.order_id === args.order_id);
+      if (o.status !== 'TRIGGER PENDING') throw Object.assign(new Error('Order cannot be changed'), { mcpError: true });
+      if (args.mode === 'cancel') o.status = 'CANCELLED';
+      else { fill(o, args.quantity); o.status = 'COMPLETE'; }
+    }
+    if (lost) throw new Error('timeout');
+    return { order_id: o.order_id };
+  };
+  return z;
+}
+
 /** The real service with a fake clock, fake Zerodha prices and a fake Claude. */
-function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), live, keep = false } = {}) {
-  const x = { dir, time: at('10:00'), price: 1000, quote: {}, asked: 0, connected: true, answer: { entry_id: 'TCS-breakout-1', confidence: 90, reason: 'Strong', exit_ids: [], market_view: 'Up' } };
+function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), live = 'true', keep = false, zerodha } = {}) {
+  const x = { dir, time: at('10:00'), price: 1000, wallet: 10000, quote: {}, asked: 0, connected: true, answer: { entry_id: 'TCS-breakout-1', confidence: 90, reason: 'Strong', exit_ids: [], market_view: 'Up' } };
+  x.z = exchange(x);
+  if (zerodha) Object.assign(x.z, { orders: zerodha.orders, held: zerodha.held });
   const svc = new TredyeFlowService({
     zerodhaOnly: true, dbPath: path.join(dir, 'flow.db'), envPath: path.join(dir, 'none.env'),
     upstox: { tokenFile: path.join(dir, 'u.json'), instrumentsFile: path.join(dir, 'ui.json') },
@@ -47,7 +101,8 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   svc.now = () => x.time;
   const { agent, radar } = svc;
   const client = {
-    isConnected: () => x.connected, fetchFunds: async () => ({ net: 1, cash: 1 }),
+    isConnected: () => x.connected, fetchFunds: async () => ({ net: x.wallet, cash: x.wallet }), fetchTickSize: async () => 0.05, ordersTool: (...a) => x.z.tool(...a),
+    fetchPositions: async () => [{ product: 'MIS', tradingsymbol: 'TCS', quantity: x.z.held }],
     fetchQuotesByKeys: async keys => {
       if (x.quote === null) throw new Error('timeout');
       return Object.fromEntries(keys.map(k => [k, raw(x.price, x.time, x.quote)]));
@@ -56,12 +111,15 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, exit_mode: 'plan' };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan' };
+  Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
     x.time = at(hhmm) + 20000;
     x.price = price;
+    x.z.trade();
     await agent.watch();
+    await agent.watch(); // the second look sees what the first one ordered
     await agent.think();
   };
   x.events = () => agent.store.all('SELECT * FROM agent_events ORDER BY id').map(e => `${e.type} ${e.text}`);
@@ -89,26 +147,37 @@ test('size: the loss at the stop, charges and slippage included, never passes th
   assert.equal(size(option, { equity: 10000, cash: 10000, cfg: DEFAULTS, day: '2026-12-24' }).qty, 0, 'one NIFTY lot risks far more than ₹100');
 });
 
-test('paper fills: walk the book, pay slippage, stay inside the limit, whole lots only', () => {
-  const q = readQuote({ last_price: 100, depth: { buy: [{ price: 99.9, quantity: 10 }], sell: [{ price: 100, quantity: 30 }, { price: 100.05, quantity: 30 }, { price: 101, quantity: 500 }] } }, 1);
-  assert.deepEqual(fill('stock', 'BUY', 100, q, 100.1), { filled: 60, price: 100.06 });
-  assert.equal(fill('option', 'BUY', 100, q, 100.1, 50).filled, 50);
-  assert.equal(fill('stock', 'BUY', 10, q, 99).filled, 0);
-  const out = fillExit('stock', 'SELL', 100, q);
-  assert.equal(out.filled, 100);
-  assert.ok(out.price < 99.5, 'what the book cannot take is sold lower');
-});
-
-test('nothing in this app can send an order to Zerodha', async () => {
+test('orders: only the AI Trader’s own path may send one, and nothing else can', async () => {
+  const may = { orders: true };
   for (const [name, args] of [['orders', { mode: 'place' }], ['orders', {}], ['gtt', { mode: 'delete' }], ['place_order', {}], ['modify_gtt_order', {}], ['cancel_order', {}], ['alerts', { mode: 'create' }], ['session', { mode: 'logout' }], ['mutual_funds', { mode: 'place_order' }]]) {
-    assert.throws(() => assertReadOnly([name], args), /never sends orders/, `${name} ${args.mode}`);
+    assert.throws(() => assertReadOnly([name], args), /only the AI Trader may send orders/, `${name} ${args.mode}`);
+    if (args.mode !== 'place') assert.throws(() => assertReadOnly([name], args, may), /Blocked/, `${name} ${args.mode}`);
   }
-  for (const [name, args] of [['market', { mode: 'quote' }], ['portfolio', { mode: 'margins' }], ['get_quotes', {}], ['orders', { mode: 'list' }]]) assert.doesNotThrow(() => assertReadOnly([name], args));
+  for (const mode of ['place', 'modify', 'cancel']) assert.doesNotThrow(() => assertReadOnly(['orders'], { mode }, may));
+  for (const [name, args] of [['market', { mode: 'quote' }], ['portfolio', { mode: 'margins' }], ['get_quotes', {}], ['orders', { mode: 'list' }], ['orders', { mode: 'permissions' }]]) assert.doesNotThrow(() => assertReadOnly([name], args));
   const c = new McpTransportClient({ url: 'http://127.0.0.1:9/mcp' });
   c.ensureInitialized = async () => {};
-  c.request = async () => assert.fail('the request must not leave the app');
-  await assert.rejects(c.callTool(['orders'], { mode: 'place' }), /never sends orders/);
-  await assert.rejects(c.callTool(['orders'], () => ({ mode: 'place' })), /never sends orders/);
+  let asked = 0;
+  c.request = async () => { asked++; throw new Error('timeout'); };
+  await assert.rejects(c.callTool(['orders'], { mode: 'place' }), /only the AI Trader/);
+  await assert.rejects(c.callTool(['orders'], () => ({ mode: 'place' })), /only the AI Trader/);
+  assert.equal(asked, 0, 'the request must not leave the app');
+  await assert.rejects(c.callTool(['orders'], { mode: 'place' }, may), /timeout/);
+  assert.equal(asked, 1, 'an order is never sent again by itself');
+});
+
+test('orders: price steps, Zerodha links, and what counts as a refusal', async () => {
+  assert.deepEqual([toTick(100.01, 0.05, 1), toTick(100.04, 0.05, -1), toTick(100.05, 0.05, 1), toTick(20.123, 0.01, 1)], [100.05, 100, 100.05, 20.13]);
+  assert.equal(zerodhaUrl('https://mcp.kite.trade/a'), 'https://mcp.kite.trade/a');
+  for (const u of ['https://kite.trade.evil.com/a', 'http://kite.trade/a', 'javascript:alert(1)', 'https://evilzerodha.com', null]) assert.equal(zerodhaUrl(u), null);
+  const ask = (answer, on = true) => new ZerodhaBroker(() => ({ ordersTool: async () => { if (answer instanceof Error) throw answer; return answer; } }), () => on).cancel('1').then(id => ({ id }), e => ({ refused: Boolean(e.refused) }));
+  assert.deepEqual(await ask({ order_id: 5 }), { id: '5' });
+  assert.deepEqual(await ask({ order_id: 5 }, false), { refused: true });
+  assert.deepEqual(await ask({ status: 'approval_required' }), { refused: true });
+  assert.deepEqual(await ask({}), { refused: false });
+  assert.deepEqual(await ask(new Error('socket closed')), { refused: false });
+  assert.deepEqual(await ask(Object.assign(new Error('Insufficient funds'), { mcpError: true })), { refused: true });
+  assert.deepEqual(await ask(Object.assign(new Error('Gateway timed out'), { mcpError: true })), { refused: false }, 'it may have gone through');
 });
 
 test('a whole trade: approved, filled, target hit, charges taken, balance and history right', async t => {
@@ -118,14 +187,18 @@ test('a whole trade: approved, filled, target hit, charges taken, balance and hi
   assert.ok(open.qty > 0 && open.entry > 1000 && open.risk <= 100);
   assert.equal(x.agent.store.all('SELECT approved, stage FROM agent_risk WHERE id = ?', open.risk_id)[0].stage, 'FINAL');
   assert.ok(!JSON.stringify(x.question).match(/token|api_key|secret/i));
+  const [buy, stop] = x.z.sent;
+  assert.deepEqual([buy.order_type, buy.validity, buy.product, buy.quantity], ['LIMIT', 'IOC', 'MIS', open.qty]);
+  assert.deepEqual([stop.order_type, stop.transaction_type, stop.trigger_price, stop.quantity], ['SL-M', 'SELL', open.stop, open.qty], 'the stop waits at Zerodha');
   await x.step('10:05', 1026);
+  assert.deepEqual([x.z.sent.length, x.z.sent[2].mode, x.z.sent[2].order_id, x.z.held], [3, 'modify', '2', 0], 'the target sells through the same order');
   const [done] = x.agent.history();
   assert.equal(done.exit_reason, 'TARGET');
   assert.ok(done.exit < 1026 && done.charges > 0);
   assert.equal(done.net, Math.round((done.gross - done.charges) * 100) / 100);
   const s = x.agent.status();
   assert.equal(s.account.equity, Math.round((10000 + done.net) * 100) / 100);
-  assert.deepEqual([s.stats.closed, s.stats.win_rate, s.mode], [1, 100, 'PAPER']);
+  assert.deepEqual([s.stats.closed, s.stats.win_rate, s.mode], [1, 100, 'REAL']);
   await x.step('10:10', 1000);
   assert.equal(x.agent.store.trades().length, 1, 'the same setup never trades twice');
 });
@@ -152,6 +225,8 @@ test('positions close at 15:15, and one left over from a day the app was off clo
   assert.equal(x.agent.history()[0].exit_reason, 'EOD');
   const y = rig(t);
   await y.step('14:30');
+  y.z.held = 0; // Zerodha squared it off
+  y.z.orders[1].status = 'CANCELLED';
   await y.step('18:00');
   assert.equal(y.agent.history()[0].exit_reason, 'LATE');
 });
@@ -202,17 +277,18 @@ test('Claude is not asked about a setup the limits refuse, and cannot overrule t
   o.setups = [setup({ id: 'NIFTY-breakout-1', kind: 'option', symbol: 'NIFTY', entry: 120, stop: 95, target: 180, lot: 65 })];
   await o.step('10:00');
   assert.equal(o.asked, 0);
-  assert.match(JSON.stringify(o.agent.log().checks[0].result.checks), /One lot of 65 costs/);
+  assert.match(JSON.stringify(o.agent.log().checks[0].result.checks), /for NSE stocks only/);
 });
 
 test('the emergency stop works while Claude is thinking and while an order is on its way', async t => {
-  for (const hook of ['onAsk', 'onSleep']) {
-    const x = rig(t);
-    x[hook] = () => x.agent.setKilled(true);
-    await x.step('10:00');
-    assert.equal(x.asked, 1);
-    assert.equal(x.agent.store.open().length, 0, hook);
-  }
+  const early = rig(t);
+  early.onAsk = () => early.agent.setKilled(true);
+  await early.step('10:00');
+  assert.deepEqual([early.asked, early.z.sent.length], [1, 0]);
+  const late = rig(t);
+  late.onSleep = () => late.agent.setKilled(true);
+  await late.step('10:00');
+  assert.deepEqual(late.z.sent.map(o => o.order_type), ['LIMIT', 'SL-M'], 'already bought: it still gets its stop');
   const x = rig(t);
   await x.step('10:00');
   x.agent.setKilled(true);
@@ -225,13 +301,16 @@ test('a thin book fills partly; Claude may close early; the close button works',
   x.quote = { qty: 3 };
   await x.step('10:00');
   assert.equal(x.agent.store.open()[0].qty, 3);
-  assert.equal(x.agent.log().orders[0].status, 'PARTIAL');
+  assert.ok(x.agent.log().orders.some(o => o.purpose === 'ENTRY' && o.status === 'PARTIAL'));
+  assert.equal(x.z.sent[1].quantity, 3, 'the stop covers what was really bought');
   x.answer = { ...x.answer, entry_id: null, exit_ids: [x.agent.store.open()[0].id, 999] };
   await x.step('10:20');
+  await x.step('10:21');
   assert.equal(x.agent.history()[0].exit_reason, 'CLAUDE');
   const y = rig(t);
   await y.step('10:00');
   assert.equal(await y.agent.closeAll(), 1);
+  await y.agent.watch();
   assert.equal(y.agent.history()[0].exit_reason, 'MANUAL');
 });
 
@@ -247,25 +326,133 @@ test('no order without its own approval, never two on one approval, and the audi
   for (const sql of ['UPDATE agent_risk SET approved = 1', 'DELETE FROM agent_risk']) assert.throws(() => agent.store.db.exec(sql), /audit trail/);
 });
 
-test('a restart keeps the position and its stop, and voids an order that never got an answer', async t => {
+test('a restart keeps the position and its stop at Zerodha', async t => {
   const x = rig(t, { keep: true });
   await x.step('10:00');
-  const { risk_id: risk } = x.agent.store.open()[0];
-  x.agent.store.insert('agent_orders', { at: 1, risk_id: risk, purpose: 'TEST', key: 'NSE:TCS', side: 'BUY', qty: 1, status: 'REQUESTED' });
   x.svc.stop();
-  const y = rig(t, { dir: x.dir });
+  const y = rig(t, { dir: x.dir, zerodha: x.z });
   y.agent.reconcile();
-  assert.equal(y.agent.log().orders[0].status, 'CANCELLED');
   await y.step('10:30', 985);
   assert.equal(y.agent.history()[0].exit_reason, 'STOP');
+  assert.equal(y.z.sent.length, 0, 'the stop placed before the restart did it');
 });
 
-test('asking for live trading makes the agent refuse to run at all', async t => {
-  const x = rig(t, { live: 'true' });
+test('a lost answer: the order is looked up by its tag and never sent again', async t => {
+  const x = rig(t);
+  x.z.lose = 'after';
   await x.step('10:00');
-  assert.equal(x.asked, 0);
-  assert.match(x.agent.status().blocked, /no live trading/);
-  assert.throws(() => x.agent.setEnabled(true), /no live trading/);
+  assert.equal(x.agent.store.open().length, 1, 'found in the order book');
+  assert.equal(x.z.sent.filter(o => o.order_type === 'LIMIT').length, 1);
+  const y = rig(t, { keep: true });
+  y.z.lose = 'before';
+  await y.step('10:00');
+  assert.equal(y.agent.pending().length, 1);
+  await y.step('10:00');
+  assert.equal(y.z.sent.length, 1, 'no new order while one is unknown');
+  y.svc.stop();
+  const again = rig(t, { dir: y.dir, zerodha: y.z });
+  await again.step('10:05', 1000);
+  assert.match(again.events().join('\n'), /never received/);
+  const w = rig(t); // the answer to the stop order gets lost
+  w.onSleep = () => (w.z.lose = 'after');
+  await w.step('10:00');
+  await w.step('10:05', 1026);
+  await w.step('10:06', 1026);
+  assert.deepEqual([w.agent.history()[0].exit_reason, w.z.held, w.z.orders.length], ['TARGET', 0, 2]);
+});
+
+test('Zerodha refuses: nothing is recorded as bought, and a refused stop is placed again or sold at once', async t => {
+  const x = rig(t);
+  x.z.refuse = () => true;
+  await x.step('10:00');
+  assert.deepEqual([x.agent.store.trades().length, x.agent.pending().length], [0, 0]);
+  assert.match(x.events().join('\n'), /nothing was bought. RMS/);
+  const y = rig(t);
+  y.z.refuse = o => o.order_type === 'SL-M';
+  await y.step('10:00');
+  assert.equal(y.radar.alerts.items.filter(a => a.title === 'Check TCS in Kite').length, 1);
+  y.z.refuse = null;
+  await y.step('10:01');
+  assert.equal(y.z.orders.at(-1).status, 'TRIGGER PENDING');
+  const w = rig(t);
+  w.z.refuse = o => o.order_type === 'SL-M';
+  await w.step('10:00');
+  await w.step('10:01', 985);
+  assert.deepEqual([w.agent.history()[0].exit_reason, w.z.held], ['STOP', 0]);
+  const v = rig(t);
+  await v.step('10:00');
+  v.z.refuse = () => true;
+  await v.step('10:05', 1026);
+  assert.equal(v.agent.store.open().length, 1, 'a refused sale is never recorded as sold');
+  v.z.refuse = null;
+  await v.step('10:06', 1026);
+  assert.equal(v.agent.history()[0].exit_reason, 'TARGET');
+});
+
+test('you sell in Kite, all or part: the app’s own stop follows, and never opens a new position', async t => {
+  const x = rig(t);
+  await x.step('10:00');
+  x.z.held = 0;
+  await x.step('10:01', 1005);
+  assert.equal(x.agent.history()[0].exit_reason, 'OUTSIDE');
+  assert.equal(x.z.orders[1].status, 'CANCELLED');
+  const y = rig(t);
+  await y.step('10:00');
+  y.z.held -= 1;
+  const left = y.z.held;
+  await y.step('10:01', 1005);
+  await y.step('10:02', 1005);
+  assert.equal(y.z.orders.at(-1).quantity, left);
+  await y.step('10:05', 985);
+  assert.deepEqual([y.z.held, y.agent.store.open().length], [0, 0]);
+});
+
+test('no order book, no price move: it waits; other intraday positions or orders at Zerodha block a buy', async t => {
+  const other = rig(t);
+  other.z.held = 5;
+  await other.step('10:00');
+  assert.deepEqual([other.z.sent.length, other.agent.store.trades().length], [0, 0]);
+  const x = rig(t);
+  await x.step('10:00');
+  const tool = x.z.tool;
+  x.z.tool = async a => { if (a.mode === 'list') throw new Error('timeout'); return assert.fail('no order without the order book'); };
+  await x.step('10:05', 1026);
+  assert.equal(x.agent.store.open().length, 1);
+  x.z.tool = tool;
+  await x.step('10:06', 1026);
+  assert.equal(x.agent.history()[0].exit_reason, 'TARGET');
+});
+
+test('real money needs three yeses: this computer, the owner’s switch, and Zerodha’s own permission', async t => {
+  for (const live of ['false', '', '1']) {
+    const x = rig(t, { live });
+    await x.step('10:00');
+    assert.deepEqual([x.asked, x.z.sent.length], [0, 0]);
+    assert.match(x.agent.status().blocked, /switched off on this computer/);
+    assert.throws(() => x.agent.setEnabled(true, true), /switched off/);
+    await assert.rejects(x.agent.askPermission(), /switched off/);
+  }
+  const old = rig(t, { keep: true });
+  old.svc.store.setSetting('agent', { enabled: true, capital: 10000, options: true });
+  old.svc.stop();
+  const y = rig(t, { dir: old.dir });
+  const { TradingAgent } = require('../src/agent/agent');
+  const fresh = new TradingAgent(y.svc, { dir: y.dir, live: 'true' });
+  assert.deepEqual([fresh.settings.enabled, fresh.settings.options, fresh.settings.capital], [false, false, undefined], 'on for paper money is not on for real money');
+  assert.throws(() => fresh.setEnabled(true), /confirm there/);
+  assert.equal(fresh.setEnabled(true, true).settings.enabled, true);
+
+  const z = rig(t);
+  z.z.permitted = false;
+  await z.step('10:00');
+  assert.deepEqual([z.agent.store.trades().length, z.z.sent.length], [0, 0]);
+  z.svc.state.stocksBySymbol.set('TCS', { symbol: 'TCS', ltp: 1000 });
+  assert.deepEqual(await z.agent.askPermission(), { allowed: false, url: 'https://mcp.kite.trade/approve/a' });
+  const [o] = z.z.sent;
+  assert.deepEqual([o.quantity, o.price, o.validity, o.order_type], [1, 950, 'IOC', 'LIMIT'], 'an order that cannot trade');
+  z.z.permitted = true;
+  assert.deepEqual(await z.agent.askPermission(), { allowed: true, url: null });
+  assert.equal(z.z.sent.length, 1);
 });
 
 test('signals use finished candles only: later candles never change one', () => {
@@ -346,7 +533,7 @@ test('AI Trader page and its routes', async t => {
   assert.equal((await fetch(`${base}/app/trader`)).status, 200);
   for (const u of ['status', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
   assert.match(await (await fetch(`${base}/api/agent/history.csv`)).text(), /TCS/);
-  for (const bad of [{ risk_pct: 5 }, { max_trades: 1.5 }, { capital: '' }, { model: 'gpt' }, { model: 'toString' }]) assert.equal((await post('/api/agent/settings', bad)).status, 400, JSON.stringify(bad));
+  for (const bad of [{ risk_pct: 5 }, { max_trades: 1.5 }, { model: 'gpt' }, { model: 'toString' }]) assert.equal((await post('/api/agent/settings', bad)).status, 400, JSON.stringify(bad));
   assert.equal((await (await post('/api/agent/settings', { risk_pct: 0.5 })).json()).settings.risk_pct, 0.5);
   assert.equal((await post('/api/agent/enabled', { on: true }, { Origin: 'https://evil.example' })).status, 403);
   assert.equal((await (await post('/api/agent/stop', { on: true })).json()).killed, true);
@@ -357,9 +544,9 @@ test('your margins: bought, then sold at +3% or −1.5% of the price really paid
   x.agent.updateSettings({ exit_mode: 'percent', profit_pct: 3, loss_pct: 1.5 });
   await x.step('10:00');
   const [open] = x.agent.store.open();
-  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.011, `${a} is not ${b}`);
-  near(open.target, open.entry * 1.03);
-  near(open.stop, open.entry * 0.985);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 0.051, `${a} is not ${b}`);
+  near(open.target, toTick(open.entry * 1.03, 0.05, 1));
+  near(open.stop, toTick(open.entry * 0.985, 0.05, 1));
   await x.step('10:05', open.entry * 1.029);
   assert.equal(x.agent.store.open().length, 1, 'not before the margin');
   await x.step('10:06', open.entry * 1.0305);
@@ -369,8 +556,8 @@ test('your margins: bought, then sold at +3% or −1.5% of the price really paid
   y.setups = [setup({ dir: -1, stop: 1010, target: 975 })];
   await y.step('10:00');
   const [short] = y.agent.store.open();
-  near(short.target, short.entry * 0.97);
-  near(short.stop, short.entry * 1.015);
+  near(short.target, toTick(short.entry * 0.97, 0.05, -1));
+  near(short.stop, toTick(short.entry * 1.015, 0.05, -1));
   await y.step('10:05', short.entry * 1.016);
   assert.equal(y.agent.history()[0].exit_reason, 'STOP');
   assert.ok(y.agent.history()[0].net >= -110, 'the loss stays near the 1% budget, plus the overshoot past the stop');

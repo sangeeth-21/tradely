@@ -135,7 +135,7 @@ class TredyeFlowService {
     this.futOi = { day: null, byKey: {}, at: {} };
     this.seedingFutOi = false;
     this.loadFuturesOi();
-    // Board, MCX, Charts, X-Ray and Paper pages
+    // Board, MCX, Charts and X-Ray pages
     this.radar = new RadarScanner(this, { dir: path.dirname(this.livePathsDir), ...options.radar });
     this.agent = new TradingAgent(this, { dir: path.dirname(this.livePathsDir), ...options.agent });
     this.dayTrader = new DayTrader(this, { dir: path.dirname(this.livePathsDir), ...options.dayTrader });

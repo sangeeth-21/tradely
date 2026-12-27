@@ -6,7 +6,6 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { FlowStore } = require('../src/store/db');
 const { AgentStore } = require('../src/agent/store');
-const { PaperBook } = require('../src/radar/paper');
 
 const KEEP = 14;
 
@@ -25,7 +24,6 @@ function migrate(file, backupDir) {
   }
   const store = new FlowStore(file);
   new AgentStore(store.db);
-  new PaperBook(store.db);
   const check = Object.values(store.db.prepare('PRAGMA integrity_check').get())[0];
   store.db.close();
   if (check !== 'ok') throw new Error(`The database is damaged: ${check}`);

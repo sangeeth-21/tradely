@@ -27,7 +27,7 @@ _Captured live from the running dashboard: overview, hover inspector (bull and b
 
 - **Try Immediately Offline (`npm run demo`):** Built-in NSE sample dataset (`data/sample-fixture.js`) so anyone can explore the terminal without a Zerodha account.
 - **Home dashboard (`/`):** Market depth, top 3 bullish and bearish setups with their candles and zones, sector flow and market lean, all from the same snapshot as the terminal.
-- **Radar pages (Board, MCX, Charts, X-Ray, Paper):** every F&O stock, NIFTY, BANKNIFTY and 20 MCX futures scored each minute, with charts, an options helper, paper trading and alerts. Ported from [BlockRadar](https://github.com/fkh786/BlockRadar) (MIT, `src/radar/LICENSE-BlockRadar.txt`) onto the same Zerodha connection.
+- **Radar pages (Board, MCX, Charts, X-Ray):** every F&O stock, NIFTY, BANKNIFTY and 20 MCX futures scored each minute, with charts, an options helper and alerts. Ported from [BlockRadar](https://github.com/fkh786/BlockRadar) (MIT, `src/radar/LICENSE-BlockRadar.txt`) onto the same Zerodha connection.
 - **Day Trader:** opening-range breakouts and daily setups across every F&O stock, an exit plan with a share count, 10,000 replays of the rest of the day, and headlines. Adapted for NSE and Zerodha from [day-trader-skill](https://github.com/jakeschincariol/day-trader-skill) (MIT, `src/daytrader/LICENSE-day-trader-skill.txt`). It never places a real order. Headlines come from Google News, whose feed is for personal, non-commercial use only.
 - **Automatic deploys:** every push to `main` is tested and then put on the server. See [docs/DEPLOY.md](docs/DEPLOY.md).
 - **Claude Code skills:** the 11 original `trader-*` skills are in `.claude/skills/`. They cover US stocks only (New York hours, Yahoo and SEC data) and are separate from the site.
@@ -69,7 +69,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and paper broker, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 188 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 187 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
 | `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
@@ -88,15 +88,14 @@ Then open **http://localhost:4600** in your browser.
 - **`/app/orderblock` — Order Block Terminal:** A top bar with the session state over the framed terminal (`/app/orderblock/terminal`), and a countdown card from 09:00 until the first rankings at 09:16. Live F&O flow funnel, sector & side filters (`All`, `Bullish`, `Bearish`), 3 sort modes, candlestick & Order Block cards, hover inspector.
 - **`/app/board` — Board:** stocks with a clear direction, strongest first, with zone, support, resistance and tags. "Flow agrees" means the Order Block terminal reads the same side.
 - **`/app/mcx` — MCX:** near-month commodity futures; each rolls to the next month 3 days before expiry.
-- **`/app/charts?s=RELIANCE` — Charts:** 5-minute, 15-minute and 1-hour candles with order blocks, VWAP and levels; an options helper; and paper trades.
+- **`/app/charts?s=RELIANCE` — Charts:** 5-minute, 15-minute and 1-hour candles with order blocks, VWAP and levels, and an options helper.
 - **`/app/xray` — X-Ray:** every stock by move and setup strength, sector averages and breadth.
 - **`/app/daytrader` — Day Trader:** find a setup, plan the trade, and replay the rest of the day from the stock's own past candles.
 - **`/app/skills` — Skills:** The Claude skills on this computer, and six NSE trading skills (`src/skills/catalog/`) to install into `.claude/skills`. The AI Trader gets the text of the ones switched on; the risk limits stay in code.
-- **`/app/trader` — AI Trader:** Claude trades on paper: balance, open position, market hours, every decision and risk check, the full trade history, and the test on past prices.
-- **`/app/paper` — Paper trading:** simulated trades that fill, stop out and hit targets on live prices. Charges and slippage are not included.
+- **`/app/trader` — AI Trader:** Claude trades with the real money in the Zerodha account: balance, open position, market hours, every decision and risk check, the full trade history, and the test on past prices.
 - **`/app/learning` — Learning:** Six short lessons and a position-size calculator.
 - **`/app/community` and `/app/feedback`:** Save setups to copy into your own group, and keep a list of problems and ideas. Both stay on this computer.
-- **`/app/settings` — Settings:** Zerodha login and connection status, **Display & Ambient FX**, and **Alerts & Paper Trading** (zone, trap and top-5 alerts, sound, desktop pop-ups, optional Telegram, square-off), and **Terminal Rules** (poll interval, Top-N, min confluence signals, OB proximity %, confirm polls, min price, watchlist, ignore list).
+- **`/app/settings` — Settings:** Zerodha login and connection status, **Display & Ambient FX**, and **Alerts** (zone, trap and top-5 alerts, sound, desktop pop-ups, optional Telegram), and **Terminal Rules** (poll interval, Top-N, min confluence signals, OB proximity %, confirm polls, min price, watchlist, ignore list).
 
 ---
 
@@ -117,17 +116,21 @@ The older Upstox and Tredye clients are still in `src/` for the tests and the of
 
 ---
 
-## The AI Trader (paper money only)
+## The AI Trader (real money)
 
-Every finished 5-minute candle, code finds setups and drops whatever breaks a limit. Claude then picks one or none. A fresh price and the whole risk check follow before the paper order. Stops, targets and the 15:15 exit run every 5 seconds without Claude.
+Every finished 5-minute candle, code finds setups in NSE stocks and drops whatever breaks a limit. Claude then picks one or none. A fresh price and the whole risk check follow before the order. **It trades the real money in the connected Zerodha account and can lose it.**
 
+- **Three switches, all needed:** `LIVE_TRADING_ENABLED=true` in `.env` (on one computer only, so two copies never trade the same account); the owner switching the trader on and confirming real money; and the owner allowing this app's future orders on Zerodha's own page ("Allow orders at Zerodha" on Home).
+- **Buying:** an intraday (MIS) limit order that fills at once or is cancelled, never more than 0.1% above the approved price.
+- **Selling:** after each buy a stop order waits at Zerodha itself, so it works even if this app is down. At the profit margin, at 15:15, or on request, that same order is changed to sell now, so a position cannot be sold twice.
+- **Lost answers:** every order carries a tag. An order without an answer is looked up in Zerodha's order book and never sent again.
+- **What it does not do:** options, positions overnight, averaging down, or borrowing.
 - **Claude account:** connect it under Settings, Claude. “Log in with Claude” uses Claude Code's own login: open the page, approve, paste the code back. Or add an API key from platform.claude.com where Claude Code is not installed (checked first, then saved to `.env`). The model is Opus 5.6 unless you choose Sonnet 5.6. It asks at most 80 short questions a day for trades.
-- **Wallet, buys and sells:** Home and the AI Trader page show the Zerodha wallet (real money, read only) and every paper buy and sell with its result.
+- **Wallet, buys and sells:** Home and the AI Trader page show the Zerodha wallet and every buy and sell with its result.
 - **No approvals:** while switched on it starts by itself at 09:30 on each trading day. Zerodha ends its login every morning; if nobody has logged in by 08:30, one alert says so.
-- **Your margins:** set “Sell in profit at” and “Sell in loss at” on Home or the AI Trader page. A stock is sold when its price has moved that far from the price paid (checked every 2 seconds); index options keep their setup's own exits. A pair that could never pass the risk limits is refused with the reason. `npm run backtest:agent` tests five pairs on past prices.
+- **Your margins:** set “Sell in profit at” and “Sell in loss at” on Home or the AI Trader page. A stock is sold when its price has moved that far from the price paid (checked every 2 seconds). A pair that could never pass the risk limits is refused with the reason. `npm run backtest:agent` tests five pairs on past prices.
 - **Chat:** the green button on every page asks Claude about the trader (up to 60 messages a day). Claude can suggest new margins or switching the trader on or off, but only your click applies it. The chat cannot trade.
-- **Limits at the start:** ₹10,000 paper balance, 1% risk per trade, 2% a day, 5% a week, 2 trades a day, one position at a time, no leverage, nothing overnight.
-- **No real orders:** the app contains no live broker, and refuses every Zerodha call that could change your account. `LIVE_TRADING_ENABLED=true` makes the agent refuse to run.
+- **Limits at the start:** the Zerodha wallet, 1% risk per trade, 2% a day, 5% a week, 2 trades a day, one position at a time, no leverage, nothing overnight.
 - **Past test:** over 52 sessions the rules lost ₹1,084 of ₹10,000 after charges (61 trades, 37.7% won). Claude's choices are not part of that test.
 
 See [docs/REPOSITORY_AUDIT.md](docs/REPOSITORY_AUDIT.md) and [docs/SERVICE_MIGRATION_PLAN.md](docs/SERVICE_MIGRATION_PLAN.md).
@@ -300,13 +303,13 @@ One entry per rule the live ranking applies (`OB_RULES`: zone width, the 2.5 ATR
 ├── docs/ORDER_FLOW_RANKING.md      # Detailed ranking & scoring formulas
 ├── scripts/                        # Backtests and an example macOS launchd plist
 ├── src/
-│   ├── agent/                      # AI Trader: signals, risk gate, Claude, paper broker, backtest
+│   ├── agent/                      # AI Trader: signals, risk gate, Claude, orders at Zerodha, backtest
 │   ├── app/ & src/components/      # Next.js App Router views (OrderBlock & Settings)
 │   ├── client/                     # Modular frontend CSS/JS bundles
 │   ├── config/                     # .env & config.json loaders
 │   ├── engine/                     # Flow scoring, Order Block detection, ranking & signals
 │   ├── market/                     # NSE market hours & holiday schedule (IST)
-│   ├── radar/                      # BlockRadar port: analysis, scanner, options, paper trades, alerts
+│   ├── radar/                      # BlockRadar port: analysis, scanner, options, alerts
 │   ├── server/                     # Express server, SSE stream & static HTML shells
 │   ├── service/                    # Polling loop & live/demo orchestration
 │   ├── store/                      # SQLite persistence (node:sqlite)

@@ -12,7 +12,6 @@
   let optionsAt = 0;
   let symbols = null;
   let backtest = null;
-  let qty = null;
 
   const buttons = list => list.map(([v, t]) => `<button type="button" value="${v}">${t}</button>`).join('');
   page.innerHTML = `
@@ -132,7 +131,6 @@
 
   // ---- the cards beside it
   function drawAside() {
-    if ($('aside').contains(document.activeElement) && document.activeElement.id === 'qty') return; // do not wipe what is being typed
     const d = data;
     const com = d.kind === 'commodity';
     const z = d.zone;
@@ -144,8 +142,6 @@
     const p = d.plan;
     const long = p?.direction === 'bull';
     const past = backtest?.ok && d.kind === 'stock' && backtest.all.plan.n ? `<p>In a test on ${backtest.sessions} past sessions, zone plans like this ${backtest.all.plan.avgR < 0 ? 'lost' : 'made'} ${Math.abs(backtest.all.plan.avgR)}× the risk on average after costs.</p>` : '';
-    const units = com ? 'Lots' : 'Quantity';
-    const start = qty?.symbol === d.symbol ? qty.value : com ? 1 : d.lot_size || 1;
     $('aside').innerHTML = `
       <section class="panel ${side(d)}"><header><h2>Strength</h2><b class="bias ${cls}">${esc(d.bias)}</b></header><div class="score"><b>${d.score}</b><span class="strength"><i style="width:${d.score}%"></i></span></div><div class="line" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${tags(d)}</div></section>
       <section class="panel"><header><h2>Levels</h2></header><div class="kv">${levels.map(([k, v, c = '', text]) => `<span class="${c}">${k}</span><b>${text || px(v)}</b>`).join('')}</div><p>${zoneText}</p></section>
@@ -154,24 +150,9 @@
         <span>15-minute trend</span><b>${trend(d.mtf['15m'])}</b><span>1-hour trend</span><b>${trend(d.mtf['1h'])}</b>
         ${d.has_volume ? `<span>Against VWAP</span><b class="${d.ltp > d.vwap ? 'up' : 'down'}">${d.ltp > d.vwap ? 'Above' : 'Below'} ${px(d.vwap)}</b><span>Volume today</span><b>${d.rvol.toFixed(1)}× usual</b>` : ''}
         <span>Move today</span><b>${Math.abs(d.norm_move).toFixed(1)}× a normal day</b></div>${d.trap ? `<p>${esc(d.trap.text)}.</p>` : ''}</section>
-      ${p ? `<section class="panel"><header><h2>Paper trade, ${long ? 'buy' : 'sell'}</h2></header><div class="kv"><span>Entry</span><b>${px(p.entry)}</b><span>Stop</span><b class="down">${px(p.stop)}</b><span>Target</span><b class="up">${px(p.target)}</b><span>Reward for ₹1 of risk</span><b>₹${p.rr.toFixed(1)}</b><label for="qty">${units}</label><input class="qty num" id="qty" type="number" min="1" step="1" inputmode="numeric" value="${start}"></div>
-        ${p.rr < 1 ? '<p>The reward is smaller than the risk from here. Wait for a better price.</p>' : `<div class="row" style="margin-top:12px">${d.open && (d.in_zone || !p.from_zone) ? `<button class="btn small main" data-order="MARKET">${long ? 'Buy' : 'Sell'} now</button>` : ''}${p.from_zone ? `<button class="btn small" data-order="LIMIT">Limit at ${px(p.entry)}</button>` : ''}</div>${!d.open && !p.from_zone ? '<p>The market is closed.</p>' : ''}`}${past}</section>` : ''}`;
+      ${p ? `<section class="panel"><header><h2>Plan, ${long ? 'buy' : 'sell'}</h2></header><div class="kv"><span>Entry</span><b>${px(p.entry)}</b><span>Stop</span><b class="down">${px(p.stop)}</b><span>Target</span><b class="up">${px(p.target)}</b><span>Reward for ₹1 of risk</span><b>₹${p.rr.toFixed(1)}</b></div>
+        ${p.rr < 1 ? '<p>The reward is smaller than the risk from here. Wait for a better price.</p>' : ''}${past}</section>` : ''}`;
   }
-
-  async function order(body, done) {
-    try {
-      await api('/api/radar/paper', 'POST', { symbol: data.symbol, direction: data.plan.direction, u_entry: data.plan.entry, u_stop: data.plan.stop, u_target: data.plan.target, ...body });
-      toast(done);
-    } catch (err) {
-      toast(err.message, true);
-    }
-  }
-
-  $('aside').addEventListener('input', ev => { if (ev.target.id === 'qty') qty = { symbol: data.symbol, value: ev.target.value }; });
-  $('aside').addEventListener('click', ev => {
-    const type = ev.target.dataset.order;
-    if (type) order({ order_type: type, qty: $('qty').value }, type === 'LIMIT' ? 'Paper order placed. It fills if price comes back to the zone.' : 'Paper trade opened.');
-  });
 
   // ---- options
   async function loadOptions() {
@@ -190,7 +171,7 @@
       else {
         html += `<div class="counts" style="flex-wrap:wrap"><span>Lot <b>${inr(h.lot_size, 0)}</b></span><span>Put to call ratio <b>${h.pcr ?? '—'}</b></span><span>Most puts at <b>${n0(h.oi_support)}</b></span><span>Most calls at <b>${n0(h.oi_resistance)}</b></span><span>${h.days_left} day${h.days_left === 1 ? '' : 's'} left</span></div>${h.warnings.map(w => `<p class="warn">${esc(w)}</p>`).join('')}`;
         if (h.candidates.length) {
-          html += `<div class="scroll"><table class="t"><thead><tr><th>Strike</th><th>Price</th><th>Delta</th><th title="Implied volatility">IV</th><th>Entry</th><th>Stop</th><th>Target</th><th>Cost per lot</th><th>Risk per lot</th><th title="Lost per lot each day as time passes">Time decay a day</th><th></th></tr></thead><tbody>${h.candidates.map((c, i) => `<tr class="${c.recommended ? 'rec' : ''}"><td><b>${n0(c.strike)}</b> <span class="muted" style="font-family:var(--f-ui)">${{ ITM: 'in the money', ATM: 'at the money', OTM: 'out of the money' }[c.tag]}</span></td><td>${px(c.ltp)}</td><td>${c.delta.toFixed(2)}</td><td>${c.iv === null ? '—' : `${c.iv}%`}</td><td>${px(c.entry)}</td><td class="down">${px(c.stop)}</td><td class="up">${px(c.target)}</td><td>₹${inr(c.cost_per_lot, 0)}</td><td>₹${inr(c.risk_per_lot, 0)}</td><td>₹${inr(Math.abs(c.theta_per_lot), 0)}</td><td>${data?.open ? `<button class="btn small" data-option="${i}">Paper buy</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+          html += `<div class="scroll"><table class="t"><thead><tr><th>Strike</th><th>Price</th><th>Delta</th><th title="Implied volatility">IV</th><th>Entry</th><th>Stop</th><th>Target</th><th>Cost per lot</th><th>Risk per lot</th><th title="Lost per lot each day as time passes">Time decay a day</th></tr></thead><tbody>${h.candidates.map(c => `<tr class="${c.recommended ? 'rec' : ''}"><td><b>${n0(c.strike)}</b> <span class="muted" style="font-family:var(--f-ui)">${{ ITM: 'in the money', ATM: 'at the money', OTM: 'out of the money' }[c.tag]}</span></td><td>${px(c.ltp)}</td><td>${c.delta.toFixed(2)}</td><td>${c.iv === null ? '—' : `${c.iv}%`}</td><td>${px(c.entry)}</td><td class="down">${px(c.stop)}</td><td class="up">${px(c.target)}</td><td>₹${inr(c.cost_per_lot, 0)}</td><td>₹${inr(c.risk_per_lot, 0)}</td><td>₹${inr(Math.abs(c.theta_per_lot), 0)}</td></tr>`).join('')}</tbody></table></div>
             <p class="note">Highlighted: delta nearest 0.55, a balance between cost and how closely it follows the ${data?.kind === 'commodity' ? 'future' : data?.kind === 'index' ? 'index' : 'stock'}. Entry, stop and target are estimates if the move happens today.</p>`;
         }
       }
@@ -200,10 +181,6 @@
     if (want === sym && document.activeElement?.id !== 'expiry') $('options').innerHTML = html;
   }
   $('options').addEventListener('change', ev => { if (ev.target.id === 'expiry') { expiry = ev.target.value; ev.target.blur(); loadOptions(); } });
-  $('options').addEventListener('click', ev => {
-    const c = options?.candidates[ev.target.dataset.option];
-    if (c) order({ instrument: 'OPTION', price_key: c.key, qty: 1, order_type: 'MARKET', direction: options.plan.direction, u_entry: options.plan.entry, u_stop: options.plan.stop, u_target: options.plan.target }, `Paper bought 1 lot of ${c.label}.`);
-  });
 
   // ---- symbol list
   function drawList() {

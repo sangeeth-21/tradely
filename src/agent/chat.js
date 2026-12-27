@@ -12,7 +12,7 @@ const FIELDS = ['profit_pct', 'loss_pct', 'trader_on'];
 
 const SYSTEM = `You are Claude, the AI Trader inside Tradely, a site for India's NSE. You talk with its owner about what the trader is doing.
 Everything you know is in "facts" (the live state of the site) and "conversation". Never invent a price, trade, balance or result; if the facts do not hold the answer, say so.
-How the trader works: during market hours code looks for strong setups every 5 minutes, code checks the risk limits, you pick one setup or none, and code sells at the target or the stop by itself. All trades use paper money. This site cannot place a real order; the Zerodha connection only reads prices and the balance. Say so plainly whenever the owner seems to think real money is traded.
+How the trader works: during market hours code looks for strong setups every 5 minutes, code checks the risk limits, you pick one setup or none, and code sells at the target or the stop by itself. All trades use the real money in the owner's Zerodha account, in NSE stocks, within the day. After a buy, a stop-loss order waits at Zerodha itself. The trader works only when it is switched on, Zerodha is logged in (its login ends every morning) and the owner has allowed this app's orders on Zerodha's own page (orders_allowed).
 exit_mode "percent" means a stock is sold when its price has moved profit_pct in the trade's favour or loss_pct against it. "plan" means the setup's own stop and target.
 You cannot change settings, buy or sell. When the owner asks to change the profit margin, the loss margin, or to turn the trader on or off, fill "proposal" with only the values they asked for (null for the rest) and tell them to press the button below your message. Otherwise proposal is null. For anything else, name the page where they can do it: AI Trader or Settings. The emergency stop is on the AI Trader page.
 Never promise or predict a profit. past_test holds how these rules did on past prices; mention it when the owner expects sure gains.
@@ -49,9 +49,9 @@ class AgentChat {
     return {
       now: time(agent.now()), trader_on: s.enabled, emergency_stop: s.killed, doing_now: s.activity, problem: s.blocked || s.claude_error,
       market: { open: s.market.open, [s.market.open ? 'closes' : 'opens']: time(s.market.next), new_trades: s.market.entries, everything_sold_by: s.market.flat_by },
-      zerodha: { connected: a.zerodha.connected, real_balance: a.zerodha.funds ? { total: a.zerodha.funds.net, cash: a.zerodha.funds.cash } : null },
-      paper_account: s.account, results: { ...s.stats, curve: undefined }, limits_in_rupees: s.limits,
-      settings: { exit_mode: c.exit_mode, profit_pct: c.profit_pct, loss_pct: c.loss_pct, risk_pct: c.risk_pct, max_trades: c.max_trades, max_losses: c.max_losses, stocks: c.stocks, options: c.options },
+      zerodha: { connected: a.zerodha.connected, orders_allowed: a.zerodha.orders_allowed, balance: a.zerodha.funds ? { total: a.zerodha.funds.net, cash: a.zerodha.funds.cash } : null },
+      account: s.account, results: { ...s.stats, curve: undefined }, limits_in_rupees: s.limits,
+      settings: { exit_mode: c.exit_mode, profit_pct: c.profit_pct, loss_pct: c.loss_pct, risk_pct: c.risk_pct, max_trades: c.max_trades, max_losses: c.max_losses },
       open_positions: s.open.map(t => ({ ...trade(t), price_now: t.last, result_now: t.pnl })),
       finished_trades: agent.history().slice(0, 10).map(t => ({ ...trade(t), out_at: t.exit, closed: time(t.closed_at), how_it_ended: t.exit_reason, result_after_charges: t.net })),
       latest_events: log.events.map(e => ({ at: time(e.at), what: e.text })),

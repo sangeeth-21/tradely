@@ -31,6 +31,8 @@ class AgentStore {
       ${['agent_decisions', 'agent_risk', 'agent_events']
         .flatMap(t => ['UPDATE', 'DELETE'].map(op => `CREATE TRIGGER IF NOT EXISTS ${t}_no_${op.toLowerCase()} BEFORE ${op} ON ${t} BEGIN SELECT RAISE(ABORT, 'the audit trail cannot be changed'); END;`))
         .join('\n')}`);
+    const has = new Set(db.prepare('PRAGMA table_info(agent_orders)').all().map(c => c.name));
+    for (const c of ['tag', 'broker_id']) if (!has.has(c)) db.exec(`ALTER TABLE agent_orders ADD COLUMN ${c} TEXT`);
   }
 
   insert(table, row) {

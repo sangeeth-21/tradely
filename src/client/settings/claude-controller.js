@@ -25,7 +25,7 @@
     $('claudeRemove').hidden = c?.via !== 'key';
     $('claudeLogin').hidden = !c || c.via === 'key'; // a saved key is used first, so a login would change nothing
     $('claudeLogin').textContent = c?.ok ? 'Log in again' : 'Log in with Claude';
-    $('claudeMode').textContent = `The AI Trader is ${s.enabled ? 'on' : 'off'} and uses paper money. It cannot place real Zerodha orders.`;
+    $('claudeMode').textContent = s.blocked || `The AI Trader is ${s.enabled ? 'on' : 'off'}. It trades with the real money in your Zerodha account.`;
   }
   /** One action at a time, with its result in words. */
   async function run(btn, busy, work, done) {

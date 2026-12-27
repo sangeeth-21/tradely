@@ -390,3 +390,6 @@ body.rail-expanded .ob-side-rail .rail-live {
     padding: 6px 4px 10px;
   }
 }
+
+/* no pinch or double-tap zoom: iPhones ignore the viewport tag */
+:root { touch-action: pan-x pan-y; }

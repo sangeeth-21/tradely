@@ -4,7 +4,7 @@
   const { esc, inr, tone, api } = window.OB;
   const rs = v => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}₹${inr(Math.abs(v), 2)}`);
   const pl = v => `<span class="${tone(v)}">${v > 0 ? '+' : ''}${rs(v)}</span>`;
-  const WHY = { ENTRY: 'Opened by Claude', TARGET: 'Profit margin reached', STOP: 'Loss margin reached', EOD: 'Closed at 15:15', CLAUDE: 'Closed early by Claude', MANUAL: 'Closed by you', LATE: 'Closed late' };
+  const WHY = { ENTRY: 'Opened by Claude', TARGET: 'Profit margin reached', STOP: 'Loss margin reached', EOD: 'Closed at 15:15', CLAUDE: 'Closed early by Claude', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
   const IST = { timeZone: 'Asia/Kolkata' };
   const time = t => new Date(t).toLocaleTimeString('en-IN', { ...IST, hour: '2-digit', minute: '2-digit', hour12: false });
   const date = t => new Date(t).toLocaleDateString('en-IN', { ...IST, day: 'numeric', month: 'short' });
@@ -19,7 +19,7 @@
 
   /** Draws into el. onChange runs after the user switched the trader or saved the margins. */
   function mount(el, { onChange = () => {} } = {}) {
-    el.innerHTML = `<div class="hero-grid">
+    el.innerHTML = `<div id="hAllow"></div><div class="hero-grid">
       <section class="hero" aria-label="AI Trader">
         <p class="hero-title" id="hTitle">Loading…</p>
         <p class="hero-clock num" id="hClock" role="timer" aria-live="off">--:--:--</p>
@@ -28,7 +28,7 @@
         <p class="hero-press" id="hPress" aria-hidden="true"></p>
       </section>
       <div class="hero-side">
-        <section class="panel glow"><header><h2>Profit and loss margin</h2><span class="tag g">Paper money</span></header>
+        <section class="panel glow"><header><h2>Profit and loss margin</h2><span class="tag g">Real money</span></header>
           <form id="hForm" class="margins" novalidate>
             <label><span>Sell in profit at</span><span class="step up"><i>+</i><input name="profit_pct" type="number" inputmode="decimal" step="0.1" required><i>%</i></span></label>
             <label><span>Sell in loss at</span><span class="step down"><i>−</i><input name="loss_pct" type="number" inputmode="decimal" step="0.1" required><i>%</i></span></label>
@@ -39,8 +39,8 @@
           <p class="wallet-sum"><b id="hReal">—</b><span class="muted" id="hRealNote"></span></p>
           <div class="wallet-row" id="hFunds"></div></section>
       </div></div>
-      <section class="panel fills"><header><h2>Buys and sells</h2><span class="tag g">Paper money</span><a class="link" href="/app/trader#history">All trades</a></header>
-        <div class="wallet-row" id="hPaper"></div><div id="hHold"></div><div id="hFills"></div><p class="note" id="hSkills"></p></section>`;
+      <section class="panel fills"><header><h2>Buys and sells</h2><span class="tag g">Real money</span><a class="link" href="/app/trader#history">All trades</a></header>
+        <div class="wallet-row" id="hToday"></div><div id="hHold"></div><div id="hFills"></div><p class="note" id="hSkills"></p></section>`;
     const $ = id => el.querySelector(`#${id}`);
     const form = $('hForm');
     let s = null;
@@ -48,6 +48,7 @@
     let dirty = false;
     let tried = 0;
     let savedAt = 0;
+    let allowUrl = null;
 
     function words() {
       const p = Number(form.profit_pct.value);
@@ -66,33 +67,35 @@
       const on = s.enabled && !s.blocked && !s.killed;
       const hold = s.open[0];
       el.querySelector('.hero').classList.toggle('off', !on);
-      $('hTitle').textContent = s.killed ? 'Emergency stop is on' : !s.enabled ? 'AI Trader is off' : !a.zerodha.connected ? 'Waiting for Zerodha' : hold ? `Holding ${hold.label}` : m.open ? 'AI Trader is working' : 'AI Trader is ready';
-      $('hSub').innerHTML = `${m.open ? 'until the market closes' : 'until the market opens'}<br><span>${hold ? `${pl(hold.pnl)} so far` : esc(!s.enabled ? 'Press the button to let Claude trade' : on && a.zerodha.connected && !m.open ? 'Starts by itself at 09:30, no approval needed' : s.activity)}</span>`;
+      $('hTitle').textContent = s.blocked ? 'Runs on the server only' : s.killed ? 'Emergency stop is on' : !s.enabled ? 'AI Trader is off' : !a.zerodha.connected ? 'Waiting for Zerodha' : hold ? `Holding ${hold.label}` : m.open ? 'AI Trader is working' : 'AI Trader is ready';
+      $('hSub').innerHTML = `${m.open ? 'until the market closes' : 'until the market opens'}<br><span>${hold ? `${pl(hold.pnl)} so far` : esc(s.blocked ? s.blocked : !s.enabled ? 'Press the button to let Claude trade with real money' : on && a.zerodha.connected && a.zerodha.orders_allowed && !m.open ? 'Starts by itself at 09:30, no approval needed' : s.activity)}</span>`;
       const btn = $('hPower');
       btn.disabled = Boolean(s.blocked);
       btn.setAttribute('aria-label', s.enabled ? 'Turn the AI Trader off' : 'Turn the AI Trader on');
       $('hDial').classList.toggle('on', s.enabled);
       $('hDial').style.setProperty('--done', m.open ? Math.max(0, Math.min(1, 1 - (m.next - Date.now()) / 22500000)) : 1);
-      $('hPress').textContent = s.enabled ? 'Press to turn off' : 'Press to turn on';
+      $('hPress').textContent = s.blocked ? '' : s.enabled ? 'Press to turn off' : 'Press to turn on';
       if (!dirty) for (const k of ['profit_pct', 'loss_pct']) {
         form[k].value = pct(c[k]);
         [form[k].min, form[k].max] = s.ranges[k];
       }
       if (!dirty) $('hSay').innerHTML = c.exit_mode === 'percent' ? (Date.now() - savedAt < 8000 ? '<b>Saved for the next trade.</b> ' : '') + words() : 'Off now: each trade uses its setup’s own stop and target. Saving margins switches them on.';
       const row = test?.margins?.find(r => r.profit_pct === c.profit_pct && r.loss_pct === c.loss_pct);
-      $('hNote').innerHTML = `${c.exit_mode === 'percent' && row ? `<b>Tested on ${test.sessions} past sessions: ₹10,000 became ₹${inr(10000 + row.all.net, 0)}</b> after charges. ` : ''}Prices are checked every 2 seconds, and everything is sold by ${esc(m.flat_by)}. A fast fall can sell lower than your margin.${c.options ? ' Index options keep their own exits.' : ''}`;
+      $('hNote').innerHTML = `${c.exit_mode === 'percent' && row ? `<b>Tested on ${test.sessions} past sessions: ₹10,000 became ₹${inr(10000 + row.all.net, 0)}</b> after charges. ` : ''}Prices are checked every 2 seconds, and everything is sold by ${esc(m.flat_by)}. A fast fall can sell lower than your margin.`;
       const f = a.zerodha.funds;
       const cells = l => l.map(([k, v]) => `<div><span class="muted">${k}</span><b>${v}</b></div>`).join('');
       $('hReal').textContent = f ? rs(f.net) : '—';
       $('hAsOf').textContent = f ? `Updated ${time(f.at)}` : '';
-      $('hRealNote').innerHTML = f ? 'available. Real money, shown only: the AI Trader does not use it.' : a.zerodha.connected ? 'Zerodha has not sent it yet.' : '<a class="btn small main" href="/app/settings">Log in with Zerodha</a>';
+      $('hRealNote').innerHTML = f ? 'available. The AI Trader buys with this money.' : a.zerodha.connected ? 'Zerodha has not sent it yet.' : '<a class="btn small main" href="/app/settings">Log in with Zerodha</a>';
       $('hFunds').innerHTML = f ? cells([['Cash', rs(f.cash)], ['Opening', rs(f.opening)], ['Used today', rs(f.used)]]) : '';
-      $('hPaper').innerHTML = cells([['Paper balance', rs(p.equity)], ['Today', pl(p.day)], ['Trades today', `${p.trades_today} of ${c.max_trades}`]]);
+      $('hToday').innerHTML = cells([['Today', pl(p.day)], ['All trades', pl(p.realised + p.unrealised)], ['Trades today', `${p.trades_today} of ${c.max_trades}`]]);
       $('hHold').innerHTML = s.open.map(t => `<div class="hold"><div><span class="muted">Holding now</span><b>${esc(t.label)}</b><small>${inr(t.qty, 0)} ${t.dir > 0 ? 'bought' : 'sold short'} at ${rs(t.entry)}</small></div><div><span class="muted">Price now</span><b>${rs(t.last)}</b><small>${pl(t.pnl)} after charges</small></div><div><span class="muted">${t.dir > 0 ? 'Sells' : 'Buys back'} by itself at</span><b><span class="up">${rs(t.target)}</span> or <span class="down">${rs(t.stop)}</span></b><small>checked every 2 seconds</small></div></div>`).join('');
       $('hFills').innerHTML = s.orders.length
         ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}</small></span><span class="why">${WHY[o.purpose] || ''}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`
         : `<div class="empty">No trades yet. ${on ? 'The first buy and its sale appear here by themselves.' : 'Turn the AI Trader on to start.'}</div>`;
       $('hSkills').innerHTML = `Claude uses ${c.skills.length} <a class="link" href="/app/skills">${c.skills.length === 1 ? 'skill' : 'skills'}</a> to choose trades. It buys and sells without asking you, and passes when no setup is good enough.`;
+      $('hAllow').innerHTML = !s.blocked && a.zerodha.connected && !a.zerodha.orders_allowed
+        ? `<div class="banner bad"><span><b>Allow orders at Zerodha.</b> ${allowUrl ? 'On Zerodha’s page, allow future orders for this app. The page shows a test order for one share, 5% below the price; it is cancelled at once and buys nothing. Then come back here.' : 'Until you do, Zerodha asks you about every order and the AI Trader does not buy.'}</span>${allowUrl ? `<a class="btn small main" href="${esc(allowUrl)}" target="_blank" rel="noopener noreferrer">Open Zerodha’s page</a>` : '<button type="button" class="btn small main" id="hAllowBtn">Get the link</button>'}</div>` : '';
       tick();
     }
     async function load() {
@@ -121,10 +124,25 @@
       }
       btn.disabled = false;
     });
+    $('hAllow').addEventListener('click', async ev => {
+      if (ev.target.id !== 'hAllowBtn') return;
+      ev.target.disabled = true;
+      ev.target.textContent = 'Asking Zerodha…';
+      try {
+        const r = await api('/api/agent/allow-orders', 'POST', {});
+        allowUrl = r.url;
+        await load();
+      } catch (err) {
+        ev.target.disabled = false;
+        ev.target.textContent = 'Try again';
+        $('hSub').textContent = err.message;
+      }
+    });
     $('hPower').addEventListener('click', async () => {
+      if (!s.enabled && !confirm(`Turn on trading with real money?\n\nClaude will buy and sell NSE stocks with the money in your Zerodha account, without asking you each time. You can lose money. In the past test, these rules lost money.\n\nWallet now: ${s.accounts.zerodha.funds ? rs(s.accounts.zerodha.funds.net) : 'not known'}. Loss limit a day: ${s.settings.daily_loss_pct}% of it.`)) return;
       $('hPower').disabled = true;
       try {
-        s = await api('/api/agent/enabled', 'POST', { on: !s.enabled });
+        s = await api('/api/agent/enabled', 'POST', { on: !s.enabled, real: true });
         onChange();
       } catch (err) {
         $('hSub').textContent = err.message;

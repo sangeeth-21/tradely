@@ -33,4 +33,4 @@ Run `npm run set-password` in a copy of the project and put the `data/site-login
 
 GitHub needs four Actions secrets: `DEPLOY_SSH_KEY` (private key), `DEPLOY_KNOWN_HOSTS` (the server's host key line), `DEPLOY_TARGET` (`tradely@server`) and `DEPLOY_PORT`.
 
-The site asks for its password on its own login page and refuses to start with `PUBLIC_URL` set and no password. Five wrong tries block a visitor for 15 minutes. A new password logs every device out. Claude is connected from Settings with “Log in with Claude”. Trading is on paper only.
+The site asks for its password on its own login page and refuses to start with `PUBLIC_URL` set and no password. Five wrong tries block a visitor for 15 minutes. A new password logs every device out. Claude is connected from Settings with “Log in with Claude”. Trading uses real money, and only with `LIVE_TRADING_ENABLED=true` in the server's `.env`; new servers start with `false`.

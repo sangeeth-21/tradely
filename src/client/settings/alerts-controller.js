@@ -1,10 +1,10 @@
-/* Settings: radar alerts, Telegram and paper trading. */
+/* Settings: radar alerts, and Telegram. */
 (function () {
   'use strict';
   const form = document.getElementById('alertsForm');
   if (!form) return;
   const $ = id => document.getElementById(id);
-  const BOXES = ['zone', 'trap', 'top', 'mcx', 'paper', 'paper_eod'];
+  const BOXES = ['zone', 'trap', 'top', 'mcx', 'trades'];
   const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
   const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
   const say = (text, kind = '') => {

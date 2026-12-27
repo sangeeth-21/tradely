@@ -123,16 +123,17 @@ function isAuthErrorText(msg) {
  * and stdio subprocesses (`mcp-remote` or local `kite-mcp-server` binary).
  */
 /**
- * This app only reads from Zerodha. The hosted server's login can also place orders (after an approval), so
- * anything that could change the account is refused here, below every caller.
+ * Everything that could change the Zerodha account is refused here, below every caller. The one exception is
+ * `orders`: the AI Trader's broker may place, modify and cancel orders, and says so with that flag.
  */
-function assertReadOnly(names, args) {
+function assertReadOnly(names, args, { orders = false } = {}) {
+  if (orders && [].concat(names).every(n => n === 'orders') && /^(place|modify|cancel)$/.test(args?.mode)) return;
   for (const name of [].concat(names)) {
     const mode = args?.mode;
     const changes =
-      /^(place|modify|cancel|delete|create|update|convert|exit)/i.test(name) || /^(place|modify|cancel|delete|create|update|convert|exit|logout|permissions)/i.test(mode || '') ||
-      (/^(orders|gtt|alerts|mutual_funds)$/i.test(name) && mode !== 'list');
-    if (changes) throw Object.assign(new Error(`Blocked: this app never sends orders to Zerodha (${name}${mode ? ` ${mode}` : ''})`), { status: 403 });
+      /^(place|modify|cancel|delete|create|update|convert|exit)/i.test(name) || /^(place|modify|cancel|delete|create|update|convert|exit|logout)/i.test(mode || '') ||
+      (/^(orders|gtt|alerts|mutual_funds)$/i.test(name) && mode !== 'list' && !(name === 'orders' && /^(permissions|approval_status)$/.test(mode)));
+    if (changes) throw Object.assign(new Error(`Blocked: only the AI Trader may send orders to Zerodha (${name}${mode ? ` ${mode}` : ''})`), { status: 403 });
   }
 }
 
@@ -597,15 +598,15 @@ class McpTransportClient extends EventEmitter {
     return null;
   }
 
-  async callTool(nameOrCandidates, argsOrBuilder = {}) {
-    if (typeof argsOrBuilder !== 'function') assertReadOnly(nameOrCandidates, argsOrBuilder);
+  async callTool(nameOrCandidates, argsOrBuilder = {}, { orders = false } = {}) {
+    if (typeof argsOrBuilder !== 'function') assertReadOnly(nameOrCandidates, argsOrBuilder, { orders });
     await this.ensureInitialized();
     const candidates = Array.isArray(nameOrCandidates) ? nameOrCandidates : [nameOrCandidates];
     let toolDef = this.getToolDefinition(candidates);
     let toolName = toolDef?.name || candidates[0];
 
     const args = typeof argsOrBuilder === 'function' ? argsOrBuilder(toolDef) : argsOrBuilder;
-    assertReadOnly(toolName, args);
+    assertReadOnly(toolName, args, { orders });
     try {
       const result = await this.request('tools/call', {
         name: toolName,
@@ -614,7 +615,7 @@ class McpTransportClient extends EventEmitter {
       return unwrapMcpToolResult(result, toolName);
     } catch (err) {
       // If session expired on server, re-initialize once and retry
-      if (err.status === 404 || /session/i.test(err.message) && !err.mcpError) {
+      if (!orders && (err.status === 404 || /session/i.test(err.message) && !err.mcpError)) { // an order is never sent twice
         this.sessionId = '';
         await this.ensureInitialized(true);
         toolDef = this.getToolDefinition(candidates);

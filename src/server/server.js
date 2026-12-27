@@ -436,7 +436,7 @@ function createDashboardServer(appController) {
 
   // the way back from the developer login (Kite Connect)
   app.get(
-    '/api/kite/callback',
+    ['/api/kite/callback', '/zerodha/callback'], // the second is the address developer apps made for the old bot return to
     asyncHandler(async (req, res) => {
       const one = v => (typeof v === 'string' ? v : undefined);
       let text = 'done';

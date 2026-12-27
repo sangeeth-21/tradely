@@ -609,6 +609,12 @@ test('AI Trader page and its routes', async t => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const post = (url, body, headers = {}) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   assert.equal((await fetch(`${base}/app/trader`)).status, 200);
+  for (const back of ['/api/kite/callback', '/zerodha/callback']) { // both addresses finish a developer login
+    let got;
+    x.agent.finishKite = async q => { got = q; };
+    const r = await fetch(`${base}${back}?action=login&type=login&status=success&request_token=abc12345&state=s1`, { redirect: 'manual' });
+    assert.deepEqual([r.status, r.headers.get('location'), got], [303, '/app/settings?kite=done#kiteSection', { request_token: 'abc12345', state: 's1' }], back);
+  }
   for (const u of ['status', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
   assert.match(await (await fetch(`${base}/api/agent/history.csv`)).text(), /TCS/);
   for (const bad of [{ risk_pct: 5 }, { max_trades: 1.5 }, { model: 'gpt' }, { model: 'toString' }]) assert.equal((await post('/api/agent/settings', bad)).status, 400, JSON.stringify(bad));

@@ -9,6 +9,7 @@ const { execFileSync } = require('node:child_process');
 const express = require('express');
 const { TredyeFlowService } = require('../src/service/flow-service');
 const { createDashboardServer } = require('../src/server/server');
+const { renderPage } = require('../src/server/pages');
 const { mountLogin, savePassword, readLogin, safeNext } = require('../src/server/login');
 const { ClaudeLogin } = require('../src/agent/claude-login');
 
@@ -129,4 +130,25 @@ test('claude login: gives the address, passes the code on, and repeats Claude Co
   await assert.rejects(fake("console.log('https://evil.example/login ')").start(), /unexpected/);
   await assert.rejects(fake("console.error('No network'); process.exit(1)").start(), /No network/);
   await assert.rejects(new ClaudeLogin({ command: () => null }).start(), /not installed/);
+});
+
+test('added to a phone’s home screen it opens as an app, before and after the login', async t => {
+  const app = express();
+  mountLogin(app, { user: 'admin', salt: 'ab', hash: 'cd', secret: 's' });
+  const PUBLIC_DIR = path.join(__dirname, '../src/server/public');
+  app.use(express.static(PUBLIC_DIR));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(r => server.once('listening', r));
+  t.after(() => server.close());
+  const get = u => fetch(`http://127.0.0.1:${server.address().port}${u}`);
+  const login = await get('/login');
+  assert.match(login.headers.get('content-security-policy'), /manifest-src 'self'/);
+  const m = await (await get('/manifest.webmanifest')).json();
+  assert.deepEqual([m.display, m.scope, m.start_url], ['standalone', '/', '/']);
+  for (const i of m.icons) assert.equal((await get(i.src)).status, 200, i.src);
+  assert.equal((await get('/nav-rail.js')).status, 401, 'nothing else opens');
+  for (const html of [await login.text(), renderPage({ title: 'x' }), fs.readFileSync(path.join(PUBLIC_DIR, 'settings.html'), 'utf8')]) {
+    assert.match(html, /rel="manifest"/);
+    assert.match(html, /apple-mobile-web-app-capable" content="yes"/);
+  }
 });

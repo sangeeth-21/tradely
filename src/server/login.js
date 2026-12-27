@@ -17,7 +17,7 @@ const DAYS = 14;
 const WAIT_MS = 15 * 60000;
 const PER_VISITOR = 5; // wrong passwords in WAIT_MS
 const IN_ALL = 200; // from everyone together, so many addresses cannot share the guessing
-const OPEN = /^\/(login|api\/login|api\/health|vendor\/fonts\.css|vendor\/fonts\/.*|favicon\.svg|favicon\.ico|apple-touch-icon\.png)$/;
+const OPEN = /^\/(login|api\/login|api\/health|vendor\/fonts\.css|vendor\/fonts\/.*|favicon\.svg|favicon\.ico|apple-touch-icon\.png|manifest\.webmanifest|app-(192|512)\.png)$/;
 
 const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
@@ -63,6 +63,11 @@ const page = ({ next, error = '', user = '' }) => `<!doctype html>
 <title>Sign in · Tradely</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tradely">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#EEF0F3">
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <style>
@@ -123,7 +128,7 @@ function mountLogin(app, login, { secure = false, now = Date.now } = {}) {
     return Boolean(until) && Number(until) > now() && same(mac, sign(until));
   };
   const show = (res, status, view) => res.status(status).set({
-    'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': `default-src 'none'; script-src ${EYE_HASH}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Content-Security-Policy': `default-src 'none'; script-src ${EYE_HASH}; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
   }).type('html').send(page(view));
 
   let wrong = []; // { who, at }

@@ -16,8 +16,9 @@ const { readQuote, fill, fillExit, result, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
 const { r2 } = require('./fees');
 const claude = require('./claude');
+const { Skills } = require('../skills');
 
-const SETTINGS = { enabled: false, killed: false, stocks: true, options: true, model: 'claude-opus-5-6', min_confidence: 60, ...DEFAULTS };
+const SETTINGS = { enabled: false, killed: false, stocks: true, options: true, model: 'claude-opus-5-6', min_confidence: 60, skills: [], ...DEFAULTS };
 const TICK_MS = 5000;
 const FLAT_BY = 15 * 60 + 15;
 const CANDLE_WAIT = 12; // seconds after a candle closes, so its last price (quotes come every 10) is in
@@ -38,18 +39,24 @@ const SCHEMA = {
     exit_ids: { type: 'array', items: { type: 'integer' }, description: 'ids of open positions to close now' }, market_view: { type: 'string', description: 'one sentence on the market' },
   },
 };
+/** The rules, then the skills chosen on the Skills page. They are advice on judging a setup: every limit stays in risk.js. */
+const withSkills = list => (list.length ? `${SYSTEM}
+
+The skills below are extra checks the user chose for judging setups and open positions. The rules above always win, and no skill changes the prices, limits or answer format.
+${list.map(s => `<skill name="${s.name}">\n${s.text}\n</skill>`).join('\n')}` : SYSTEM);
 const REPORT_SCHEMA = { type: 'object', additionalProperties: false, required: ['summary', 'lesson'], properties: { summary: { type: 'string' }, lesson: { type: 'string' } } };
 
 const agrees = v => (v > 0 ? 'agrees with this trade' : v < 0 ? 'is against this trade' : 'neutral');
 const bad = msg => Object.assign(new Error(msg), { status: 400 });
 
 class TradingAgent {
-  constructor(service, { dir, ask = claude.ask, account = claude.account, checkKey = claude.checkKey, sleep = ms => new Promise(r => setTimeout(r, ms)), live = process.env.LIVE_TRADING_ENABLED } = {}) {
+  constructor(service, { dir, ask = claude.ask, account = claude.account, checkKey = claude.checkKey, skills = new Skills(), sleep = ms => new Promise(r => setTimeout(r, ms)), live = process.env.LIVE_TRADING_ENABLED } = {}) {
     this.service = service;
     this.dir = dir;
     this.ask = ask;
     this.readAccount = () => account(this.settings.model);
     this.checkKey = checkKey;
+    this.skills = skills;
     this.sleep = sleep;
     this.store = new AgentStore(service.store.db, () => this.now());
     this.settings = { ...SETTINGS, ...(service.store.getSetting('agent') || {}) };
@@ -339,13 +346,14 @@ class TradingAgent {
   }
 
   /** One recorded question to Claude. A failure is recorded too, and means no trade. */
-  async consult(kind, s, list = [], system = SYSTEM, schema = SCHEMA, extra = {}) {
+  async consult(kind, s, list = [], system = null, schema = SCHEMA, extra = {}) {
     const since = Date.parse(`${s.day}T00:00:00+05:30`);
     const calls = this.store.all('SELECT COUNT(*) AS n FROM agent_decisions WHERE at >= ?', since)[0].n;
     if (calls >= MAX_CALLS) {
       this.activity = `Claude's limit of ${MAX_CALLS} requests a day is used up`;
       return null;
     }
+    const skills = system ? [] : this.skills.texts(this.settings.skills);
     const input = {
       market: this.context(s),
       setups: list.map(({ t, r }) => ({
@@ -353,6 +361,7 @@ class TradingAgent {
         reward_to_risk_after_charges: r.rr, strength: t.score, change_pct_today: t.change_pct, volume_vs_usual: t.rvol, trend_15m: agrees(t.m15), trend_1h: agrees(t.h1), futures_positions: t.oi, why: t.reasons,
       })),
       open_positions: s.open.map(t => ({ id: t.id, instrument: t.label, side: t.dir > 0 ? 'long' : 'short', entry: t.entry, now: t.last, stop: t.stop, target: t.target, pnl_after_charges: this.unrealised(t), opened_for: t.why })),
+      ...(skills.length ? { skills_in_use: skills.map(k => k.name) } : {}), // so each saved decision shows which it had
       ...extra,
     };
     const model = this.settings.model;
@@ -360,7 +369,7 @@ class TradingAgent {
     this.changed();
     const row = { at: this.now(), kind, model, input: JSON.stringify(input) };
     try {
-      const a = await this.ask({ model, system, schema, input });
+      const a = await this.ask({ model, system: system || withSkills(skills), schema, input });
       const id = this.store.insert('agent_decisions', { ...row, output: JSON.stringify(a.output), ms: a.ms, tokens: a.tokens });
       this.claudeError = null;
       this.activity = 'Claude answered';
@@ -520,6 +529,25 @@ class TradingAgent {
     }
     if (next.capital !== undefined && next.capital !== this.settings.capital && this.store.open().length) throw bad('Change the starting balance after the open position has closed');
     return this.save(next, 'Settings saved');
+  }
+
+  useSkill(name, on) {
+    this.skills.original(name); // throws for a name that is not ours
+    if (on && !this.skills.texts([name]).length) throw bad('Install the skill first');
+    const { skills } = this.settings;
+    if (skills.includes(name) === on) return;
+    this.save({ skills: on ? [...skills, name] : skills.filter(n => n !== name) }, `Skill ${name} switched ${on ? 'on' : 'off'}`);
+  }
+
+  /** Sends Claude the same text a trade decision gets, and asks which skills it can read. Never trades. */
+  async checkSkills() {
+    this.claudeAccount = await this.readAccount();
+    if (!this.claudeAccount.ok) throw bad(this.claudeAccount.note);
+    const skills = this.skills.texts(this.settings.skills);
+    const schema = { type: 'object', additionalProperties: false, required: ['skills'], properties: { skills: { type: 'array', items: { type: 'string' }, description: 'the name of every skill in your instructions, or empty' } } };
+    const a = await this.ask({ model: this.settings.model, system: withSkills(skills), schema, input: { question: 'This is a connection check, not a trade. List the name of every skill in your instructions.' } });
+    const sent = skills.map(k => k.name);
+    return { sent, missing: sent.filter(n => !a.output.skills.includes(n)), ms: a.ms };
   }
 
   /** Saves an Anthropic API key once it is known to work, or removes it (''), which goes back to the Claude Code login. */

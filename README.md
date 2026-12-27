@@ -28,6 +28,9 @@ _Captured live from the running dashboard: overview, hover inspector (bull and b
 - **Try Immediately Offline (`npm run demo`):** Built-in NSE sample dataset (`data/sample-fixture.js`) so anyone can explore the terminal without a Zerodha account.
 - **Home dashboard (`/`):** Market depth, top 3 bullish and bearish setups with their candles and zones, sector flow and market lean, all from the same snapshot as the terminal.
 - **Radar pages (Board, MCX, Charts, X-Ray, Paper):** every F&O stock, NIFTY, BANKNIFTY and 20 MCX futures scored each minute, with charts, an options helper, paper trading and alerts. Ported from [BlockRadar](https://github.com/fkh786/BlockRadar) (MIT, `src/radar/LICENSE-BlockRadar.txt`) onto the same Zerodha connection.
+- **Day Trader:** opening-range breakouts and daily setups across every F&O stock, an exit plan with a share count, 10,000 replays of the rest of the day, and headlines. Adapted for NSE and Zerodha from [day-trader-skill](https://github.com/jakeschincariol/day-trader-skill) (MIT, `src/daytrader/LICENSE-day-trader-skill.txt`). It never places a real order. Headlines come from Google News, whose feed is for personal, non-commercial use only.
+- **Automatic deploys:** every push to `main` is tested and then put on the server. See [docs/DEPLOY.md](docs/DEPLOY.md).
+- **Claude Code skills:** the 11 original `trader-*` skills are in `.claude/skills/`. They cover US stocks only (New York hours, Yahoo and SEC data) and are separate from the site.
 - **Learning, Community and Feedback pages:** Saved setups and feedback stay in the local SQLite database; nothing is sent anywhere.
 - **5-Stage Order-Flow Funnel (`/app/orderblock`):** Ranks 218 NSE F&O stocks across 5 confluence signals (`VWAP`, `POC`, `Buy%`, `CVD`, `Book Imbalance`), sector filters, side filters (`All`, `Bullish`, `Bearish`), and 3 ranking modes.
 - **Volume-at-Price Tiles:** Each top-20 contender's tile is a real volume profile built from its 5-minute candles (POC, 70% value area, VWAP, Order Block zone), with an aggressive **buy / sell split** per price from the live WebSocket feed. See [Reading the Order Block Tiles](#reading-the-order-block-tiles).
@@ -66,7 +69,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and paper broker, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages and request pacing — 162 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and paper broker, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address and the database migration — 178 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
 | `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
@@ -87,6 +90,8 @@ Then open **http://localhost:4600** in your browser.
 - **`/app/mcx` — MCX:** near-month commodity futures; each rolls to the next month 3 days before expiry.
 - **`/app/charts?s=RELIANCE` — Charts:** 5-minute, 15-minute and 1-hour candles with order blocks, VWAP and levels; an options helper; and paper trades.
 - **`/app/xray` — X-Ray:** every stock by move and setup strength, sector averages and breadth.
+- **`/app/daytrader` — Day Trader:** find a setup, plan the trade, and replay the rest of the day from the stock's own past candles.
+- **`/app/skills` — Skills:** The Claude skills on this computer, and six NSE trading skills (`src/skills/catalog/`) to install into `.claude/skills`. The AI Trader gets the text of the ones switched on; the risk limits stay in code.
 - **`/app/trader` — AI Trader:** Claude trades on paper: balance, open position, market hours, every decision and risk check, the full trade history, and the test on past prices.
 - **`/app/paper` — Paper trading:** simulated trades that fill, stop out and hit targets on live prices. Charges and slippage are not included.
 - **`/app/learning` — Learning:** Six short lessons and a position-size calculator.

@@ -30,7 +30,9 @@ const PAGES = [
   { paths: ['/app/mcx'], title: 'MCX', script: 'board.js', radar: true },
   { paths: ['/app/charts'], title: 'Charts', script: 'charts.js', radar: true, vendor: '/vendor/lightweight-charts.js' },
   { paths: ['/app/xray'], title: 'X-Ray', script: 'xray.js', radar: true },
+  { paths: ['/app/daytrader'], title: 'Day Trader', script: 'daytrader.js', radar: true },
   { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true },
+  { paths: ['/app/skills'], title: 'Skills', script: 'skills.js', radar: true },
   { paths: ['/app/paper'], title: 'Paper', script: 'paper.js', radar: true },
   { paths: ['/app/learning'], title: 'Learning', script: 'learning.js' },
   { paths: ['/app/community'], title: 'Community', script: 'notes.js' },
@@ -40,7 +42,7 @@ const PAGES = [
 // addresses people type or remember, sent on to the real page
 const SHORT_PATHS = {
   '/home': '/',
-  ...Object.fromEntries(['orderblock', 'board', 'mcx', 'charts', 'xray', 'trader', 'paper', 'learning', 'community', 'feedback'].map(p => [`/${p}`, `/app/${p}`])),
+  ...Object.fromEntries(['orderblock', 'board', 'mcx', 'charts', 'xray', 'daytrader', 'trader', 'skills', 'paper', 'learning', 'community', 'feedback'].map(p => [`/${p}`, `/app/${p}`])),
 };
 
 const NOT_FOUND = {

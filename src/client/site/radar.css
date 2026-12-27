@@ -90,3 +90,40 @@ tr.why td { padding-top: 0 !important; white-space: normal !important; text-alig
 .form .checkline { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; color: var(--ink); }
 .form .checkline input { width: 17px; min-height: 17px; flex: none; }
 @media (max-width: 600px) { .feed li { grid-template-columns: 1fr auto; } .feed li span:last-child { grid-column: 1 / -1; } }
+
+/* Day Trader */
+.day2 { display: grid; grid-template-columns: minmax(270px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.day-list { padding: 14px 0 0; overflow: hidden; }
+.day-list > header, .day-list > p { padding: 0 14px; } .day-list > p { font-size: 12px; margin: 10px 0; }
+.day-list input { width: calc(100% - 28px); margin: 0 14px; min-height: 36px; padding: 0 10px; border: 1px solid var(--hair); border-radius: 9px; background: var(--raised); color: var(--ink); font: 500 14px var(--f-ui); }
+.day-list .rows { max-height: 640px; overflow-y: auto; }
+.day-list .rows a { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 10px 14px; border-top: 1px solid var(--hair); color: inherit !important; text-decoration: none !important; font-size: 13px; font-weight: 400 !important; }
+.day-list .rows a:hover, .day-list .rows a[aria-current] { background: color-mix(in srgb, var(--ink-3) 12%, transparent); }
+.day-list .line, .day-news .line { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.say { margin: 8px 0 !important; font-size: 13px; }
+.day-plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px 32px; margin: 14px 0; }
+#plan .tools label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.odds { display: flex; gap: 2px; height: 10px; margin: 12px 0 10px; } .odds i { border-radius: 2px; min-width: 2px; }
+.key { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; }
+.fan { display: block; width: 100%; height: auto; margin-top: 14px; touch-action: pan-y; } .fan text { font: 500 11px var(--f-num); fill: var(--ink-2); }
+.day-news { list-style: none; margin: 0; padding: 0; font-size: 13px; } .day-news li { display: grid; gap: 5px; padding: 10px 0; border-top: 1px solid var(--hair); } .day-news li:first-child { border-top: 0; }
+@media (max-width: 980px) { .day2 { grid-template-columns: minmax(0, 1fr); } .day-list .rows { max-height: 330px; } }
+@media (max-width: 600px) { .fan text { font-size: 14px; letter-spacing: -0.3px; } }
+
+/* skills */
+.skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.skills:has(details[open]) { align-items: start; }
+.skill { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--hair); border-radius: 12px; background: var(--raised); }
+.skill p, .other p { font-size: 13px; color: var(--ink-2); }
+.skill > .row:last-child { margin-top: auto; justify-content: space-between; min-height: 32px; }
+.skill summary, .other summary { cursor: pointer; }
+.skill summary { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.skill pre { max-height: 280px; overflow: auto; margin: 8px 0 0; padding: 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--hair); font: 400 12px/1.55 var(--f-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+.skill .use { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.skill .use input { width: 17px; height: 17px; accent-color: var(--bull); }
+.other { padding: 9px 0; border-top: 1px solid var(--hair); font-size: 13px; }
+.other .tag { margin-left: 8px; }
+.other p { margin-top: 6px; max-width: 90ch; }
+#others .kick { margin: 18px 0 6px; } #others .kick + p { margin-bottom: 8px; font-size: 13px; }
+#skillFind { min-height: 34px; padding: 0 10px; border: 1px solid var(--hair); border-radius: 9px; background: var(--raised); color: var(--ink); font: 500 13px var(--f-ui); }
+.banner.good { border-color: color-mix(in srgb, var(--bull) 40%, transparent); background: color-mix(in srgb, var(--bull) 8%, var(--panel)); }

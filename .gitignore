@@ -19,3 +19,8 @@ data/live-candles/
 data/radar-history/
 data/futures-oi/
 data/*.json
+
+# files the trader-* skills write (portfolio, orders, alerts)
+/trader/
+data/day-history/
+__pycache__/

@@ -9,6 +9,8 @@ const { renderPage, PAGES, SHORT_PATHS, NOT_FOUND } = require('./pages');
 const { buildHomeSummary } = require('../engine/home-summary');
 const { mountRadar } = require('../radar/routes');
 const { mountAgent } = require('../agent/routes');
+const { mountSkills } = require('../skills/routes');
+const { mountDayTrader } = require('../daytrader/routes');
 const { cleanNote, NOTE_KINDS } = require('../engine/notes');
 const {
   getOrderBlockCssBundle,
@@ -45,7 +47,16 @@ function isAllowedLocalHost(hostHeader, boundPort) {
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(raw);
 }
 
+/** The site's own https address when it runs on a server behind a web server that asks for a password (PUBLIC_URL). */
+function publicOrigin(value = process.env.PUBLIC_URL) {
+  if (!value) return null;
+  const url = new URL(value);
+  if (url.protocol !== 'https:') throw new Error('PUBLIC_URL must start with https://');
+  return url.origin;
+}
+
 function createDashboardServer(appController) {
+  const site = publicOrigin();
   const sseClients = new Set();
 
   function broadcast(event, data) {
@@ -65,10 +76,10 @@ function createDashboardServer(appController) {
 
   const server = http.createServer(app);
 
-  // Reject DNS-rebinding requests whose Host header is not localhost:<port> or 127.0.0.1:<port>
+  // Reject DNS-rebinding requests: the Host header must be localhost:<port>, 127.0.0.1:<port> or the site's own address
   app.use((req, res, next) => {
     const boundPort = server.address()?.port;
-    if (!isAllowedLocalHost(req.headers.host, boundPort)) {
+    if (!isAllowedLocalHost(req.headers.host, boundPort) && !(site && `https://${req.headers.host}` === site)) {
       return res.status(403).json({ error: 'Forbidden: invalid Host header' });
     }
     return next();
@@ -78,7 +89,7 @@ function createDashboardServer(appController) {
   app.use((req, res, next) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
     const origin = req.headers.origin;
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && origin !== `http://${req.headers.host}`) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && origin !== `http://${req.headers.host}` && origin !== site) {
       return res.status(403).json({ error: 'Forbidden: request from another site' });
     }
     return next();
@@ -175,6 +186,8 @@ function createDashboardServer(appController) {
 
   mountRadar(app, appController.radar);
   mountAgent(app, appController.agent);
+  mountSkills(app, appController.agent);
+  mountDayTrader(app, appController.dayTrader);
 
   // Stock detail (candles + OBs + depth + profile)
   app.get(
@@ -361,7 +374,8 @@ function createDashboardServer(appController) {
       try {
         const host = req.get?.('host');
         const proto = req.protocol || 'http';
-        const redirectUri = host ? `${proto}://${host}/api/zerodha/callback` : undefined;
+        const base = site && `https://${host}` === site ? site : host && `${proto}://${host}`;
+        const redirectUri = base ? `${base}/api/zerodha/callback` : undefined;
         const out = await appController.initiateZerodhaMcpLogin(redirectUri);
         res.json(out);
       } catch (err) {

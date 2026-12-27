@@ -29,6 +29,7 @@ const { createSampleDataset } = require('../../data/sample-fixture');
 // name + sector of each F&O stock, for a stock list built from the broker (which has neither)
 const FNO_STOCKS = require('../market/fno-sectors.json');
 const { RadarScanner } = require('../radar/scanner');
+const { DayTrader } = require('../daytrader');
 const { TradingAgent } = require('../agent/agent');
 const { printDryRunSummary } = require('./dry-run-printer');
 
@@ -137,6 +138,7 @@ class TredyeFlowService {
     // Board, MCX, Charts, X-Ray and Paper pages
     this.radar = new RadarScanner(this, { dir: path.dirname(this.livePathsDir), ...options.radar });
     this.agent = new TradingAgent(this, { dir: path.dirname(this.livePathsDir), ...options.agent });
+    this.dayTrader = new DayTrader(this, { dir: path.dirname(this.livePathsDir), ...options.dayTrader });
   }
 
   futOiFile(day = sessionDay(Date.now())) {

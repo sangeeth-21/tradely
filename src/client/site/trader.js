@@ -123,7 +123,7 @@
         <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. For trades it answers at most 80 short requests a day and receives market numbers only. The chat answers up to 60 messages a day and also sees your balances and trades, so it can answer about them. Claude never gets your Zerodha login or keys, and has no way to place an order.</p></section>`;
     },
   };
-  const NAMES = { ENTRY: 'Opened', EXIT: 'Closed', SKIP: 'No trade', REFUSED: 'Refused', ORDER: 'Order', CLAUDE: 'Claude', REPORT: 'Day review', SETTINGS: 'Setting', RESTART: 'Restart', FEED: 'Prices', ERROR: 'Error' };
+  const NAMES = { ENTRY: 'Opened', EXIT: 'Closed', SKIP: 'No trade', REFUSED: 'Refused', ORDER: 'Order', CLAUDE: 'Claude', REPORT: 'Day review', SETTINGS: 'Setting', RESTART: 'Restart', LOGIN: 'Zerodha', FEED: 'Prices', ERROR: 'Error' };
   const list = l => (l.length ? `<ul class="feed">${l.map(e => `<li><span class="muted num">${when(e.at)}</span><b>${NAMES[e.type] || e.type}</b><span>${esc(e.text)}</span></li>`).join('')}</ul>` : '<div class="empty">Nothing yet.</div>');
 
   let busy = false;

@@ -24,6 +24,7 @@ const SETTINGS = { enabled: false, killed: false, stocks: true, options: true, m
 const TICK_MS = 5000;
 const WATCH_MS = 2000; // while a position is open
 const FLAT_BY = 15 * 60 + 15;
+const LOGIN_ALERT_FROM = 8 * 60 + 30; // Zerodha ends its login every morning, and only the user can log in again
 const CANDLE_WAIT = 12; // seconds after a candle closes, so its last price (quotes come every 10) is in
 const MAX_SENT = 5; // setups shown to Claude at once
 const MAX_CALLS = 80; // Claude requests a day: every candle of a session can have one
@@ -136,9 +137,24 @@ class TradingAgent {
       this.busy = false;
     }
     if (Date.now() - (this.accountsAt || 0) > (this.funds && this.claudeAccount?.ok ? 5 : 1) * 60000) this.refreshAccounts().catch(() => {});
+    this.remindLogin();
     if (this.thinking) return;
     this.thinking = true; // Claude can take seconds; the stops above keep running meanwhile
     this.think().catch(err => this.fault(err)).finally(() => (this.thinking = false));
+  }
+
+  /** Once a trading day, from 08:30: switched on, but without a Zerodha login it cannot trade. */
+  remindLogin() {
+    const { day, minute } = this.clock();
+    if (this.remindedOn === day || !this.settings.enabled || this.blocked || this.live()) return;
+    const weekday = new Date(day).getUTCDay();
+    if (weekday % 6 === 0 || NSE_HOLIDAYS.has(day) || minute < LOGIN_ALERT_FROM || minute > LAST_ENTRY) return;
+    this.remindedOn = day;
+    if (this.store.all(`SELECT id FROM agent_events WHERE type = 'LOGIN' AND at >= ?`, Date.parse(`${day}T00:00:00+05:30`)).length) return; // told before a restart
+    const text = 'Log in to Zerodha in Settings. The AI Trader needs live prices and cannot trade today without it.';
+    this.store.event('LOGIN', text);
+    this.radar.alerts.add('ZERODHA', `login${day}`, 'Zerodha login needed', text, 0, true);
+    this.changed();
   }
 
   // ------------------------------------------------------------------ account
@@ -480,8 +496,14 @@ class TradingAgent {
       account: { capital: this.settings.capital, equity: a.equity, cash: a.cash, realised: a.realised, unrealised: a.unrealised, day: a.dayPnl, week: a.weekPnl, trades_today: a.tradesToday, losses_in_row: a.lossesInRow },
       stats: { closed: closed.length, win_rate: closed.length ? Math.round((wins.length / closed.length) * 1000) / 10 : null, profit_factor: lost > 0 ? r2(sum(wins, 'net') / lost) : null, charges: sum(closed, 'charges'), expectancy: closed.length ? r2(a.realised / closed.length) : null, drawdown: r2(drawdown), curve },
       limits: { risk: r2((a.equity * this.settings.risk_pct) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
-      open: a.open.map(t => ({ ...t, pnl: this.unrealised(t) })), settings: this.settings, margin_example: marginExample({ ...this.settings, capital: Math.max(1, a.equity) }, day), models: claude.MODELS, ranges: LIMITS,
+      open: a.open.map(t => ({ ...t, pnl: this.unrealised(t) })), orders: this.orders(), settings: this.settings, margin_example: marginExample({ ...this.settings, capital: Math.max(1, a.equity) }, day), models: claude.MODELS, ranges: LIMITS,
     };
+  }
+
+  /** The latest paper buys and sells, newest first. A closing order carries its trade's result. */
+  orders(limit = 30) {
+    return this.store.all(`SELECT o.id, o.at, o.side, o.purpose, o.filled AS qty, o.price, t.symbol, t.label, t.dir, CASE WHEN o.purpose = 'ENTRY' THEN NULL ELSE t.net END AS net
+      FROM agent_orders o JOIN agent_trades t ON t.id = o.trade_id WHERE o.filled > 0 ORDER BY o.id DESC LIMIT ?`, limit);
   }
 
   history() {

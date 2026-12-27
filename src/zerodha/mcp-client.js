@@ -1210,14 +1210,15 @@ class ZerodhaMcpClient {
     return this._fetchQuotesMap(keys);
   }
 
-  /** The account's funds, read only: { net, cash } in rupees. */
+  /** The account's funds, read only, in rupees: { net, cash, opening, used }. */
   async fetchFunds() {
     if (!this.isConnected()) return null;
     await this.transport.ensureInitialized();
     const grouped = this.transport.getToolNames().includes('portfolio');
     const res = grouped ? await this._callTool(['portfolio'], { mode: 'margins' }) : await this._callTool(['get_margins'], {});
     const eq = (res?.data || res)?.equity;
-    return eq ? { net: Number(eq.net) || 0, cash: Number(eq.available?.live_balance ?? eq.available?.cash) || 0 } : null;
+    const rupees = v => Number(v) || 0;
+    return eq ? { net: rupees(eq.net), cash: rupees(eq.available?.live_balance ?? eq.available?.cash), opening: rupees(eq.available?.opening_balance), used: rupees(eq.utilised?.debits) } : null;
   }
 
   async fetchDailyCandlesByKey(key, from, to) {

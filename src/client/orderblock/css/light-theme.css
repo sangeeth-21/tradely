@@ -5,11 +5,12 @@
    Colours only — no element, size or position changes. Canvas colours are remapped at draw
    time by the script; these rules re-colour the CSS and the inline styles the page writes. */
 :root[data-theme=light]{color-scheme:light;
-  --bg:#F4F6F9; --bg-2:#EDF0F5; --panel:#FFFFFF; --raised:#EEF2F7; --hair:#DCE2EB; --grid:#E5EAF1;
+  --bg:#EEF0F3; --bg-2:#F4F6F8; --panel:#FFFFFF; --raised:#F1F3F6; --hair:#E1E5EB; --grid:#E5EAF1;
   --ink:#0B1220; --ink-2:#434F63; --ink-3:#5F6B80; --ink-4:#9AA4B4;
   --bull:#0E9F63; --bull-hi:#087A4A; --bull-hot:#05603A; --bull-deep:#8FD4B3; --bull-dark:#E4F5EC; --bull-mute:#3DAA7C; --bull-glow:rgba(14,159,99,.25);
   --bear:#E23D4F; --bear-hi:#C21D3C; --bear-hot:#97112C; --bear-deep:#F0A0B0; --bear-dark:#FCE9EC; --bear-mute:#D9546D; --bear-glow:rgba(226,61,79,.25);
   --spine:#1C2640; --nifty:#0F172A; --wall:#2B64F0; --wall-base:#DCE6FA; --vwap:#2563EB; --neutral-lane:#C3CBD7;
+  --f-ui:'Figtree','Inter Tight',-apple-system,'Segoe UI',Roboto,sans-serif; --f-num:'Figtree','Inter Tight',system-ui,sans-serif;
   --amber:#A86400; --crash:#D2461F; --slate-candle:#A3ADBD}
 
 /* side colours written inline by the page (--sc side, --hi text, --hot emphasis, --mc motes) */
@@ -268,3 +269,62 @@
 :root[data-theme=light] .tile.surge .bd{border-color:#0891B2;box-shadow:0 0 8px rgba(8,145,178,.35)}
 :root[data-theme=light] .ticket > .qb{background:#FFF7E6;color:#92400E;border-color:rgba(180,83,9,.6)}
 :root[data-theme=light] .ticket .surge{background:rgba(8,145,178,.12);color:#0E7490;border-color:rgba(8,145,178,.5)}
+
+/* ================= the look of the rest of Tradely =================
+   White rounded cards, pill controls and Figtree on the grey page. Looks only: the stage is laid out in fixed
+   1920x1080 units, so nothing here changes the size or place of anything on it. */
+/* the stage and its cards fit their text to these two fonts: another one squeezes prices until the points vanish */
+:root[data-theme=light] #stage,:root[data-theme=light] #stack :is(.ticket,.tile,.sheet,.anom){
+  --f-ui:'Inter Tight',-apple-system,'SF Pro Display','Segoe UI',Roboto,sans-serif; --f-num:'JetBrains Mono','SF Mono',Menlo,Consolas,monospace}
+:root[data-theme=light] #stage .pcount b{font-family:'Figtree','Inter Tight',sans-serif}
+:root[data-theme=light] .ob-top-bar{background:var(--bg);border-bottom-color:transparent}
+:root[data-theme=light] .obc-pills,:root[data-theme=light] .obc-group,:root[data-theme=light] .ob-sync-btn,
+:root[data-theme=light] #obFindHost #obFind .obf-f{border-radius:99px;border-color:var(--hair);background:#FFFFFF;box-shadow:0 1px 3px rgba(20,28,45,.05)}
+:root[data-theme=light] .obc-pill,:root[data-theme=light] .obc-ind{border-radius:99px}
+:root[data-theme=light] .obc-pill,:root[data-theme=light] .obc-group select{font-family:var(--f-ui)}
+:root[data-theme=light] .obc-pill{color:var(--ink-2)}
+:root[data-theme=light] .obc-lbl,:root[data-theme=light] .obc-cnt{font-family:var(--f-ui)}
+:root[data-theme=light] .obc-cnt{border-radius:99px}
+:root[data-theme=light] .obc-ind,:root[data-theme=light] .obc-pill.on[data-side="ALL"]{background:#12151C;box-shadow:none}
+:root[data-theme=light] .obc-pill.on[data-side="ALL"]{color:#FFFFFF}
+:root[data-theme=light] .obc-pill.on[data-side="ALL"] .obc-cnt{background:rgba(255,255,255,.18)}
+:root[data-theme=light] .obc-ind[data-side="BULL"]{background:#D8F1E6;box-shadow:none}
+:root[data-theme=light] .obc-ind[data-side="BEAR"]{background:#FCE1E7;box-shadow:none}
+:root[data-theme=light] #obFindHost #obFind.open .obf-f,:root[data-theme=light] #obFindHost #obFind .obf-f:focus-within{border-color:#5B4DD6;box-shadow:0 0 0 3px rgba(91,77,214,.14)}
+:root[data-theme=light] #obFind kbd{border-radius:99px;background:var(--raised);border-color:transparent}
+:root[data-theme=light] #obFind .obf-l{border-radius:20px;padding:8px;border-color:var(--hair);box-shadow:0 18px 44px rgba(20,28,45,.16)}
+:root[data-theme=light] #obFind .obf-r{border-radius:12px}
+
+:root[data-theme=light] #chips .chip{border-radius:8px;border-color:var(--hair);box-shadow:0 1px 3px rgba(20,28,45,.05)}
+:root[data-theme=light] #idxTags .tag{border-radius:9px}
+:root[data-theme=light] .tile{border-radius:10px;background:#FFFFFF;box-shadow:0 2px 8px rgba(20,28,45,.07)}
+:root[data-theme=light] .tile.c4{border-radius:8px}
+:root[data-theme=light] .tile .plate{border-radius:7px}
+:root[data-theme=light] .tile .rk,:root[data-theme=light] .ticket .pctl{border-radius:99px}
+:root[data-theme=light] .tile .seccap,:root[data-theme=light] .ticket .buc,:root[data-theme=light] .tile .buc{border-radius:5px}
+:root[data-theme=light] .ticket,:root[data-theme=light] .ticket .gb,:root[data-theme=light] .ticket .sheen,:root[data-theme=light] .ticket .spec{border-radius:18px}
+:root[data-theme=light] .ticket{box-shadow:0 8px 22px rgba(20,28,45,.08)}
+:root[data-theme=light] .ticket.buy{--tbg:linear-gradient(180deg,#DDF4EB 0%,#FFFFFF 78%)}
+:root[data-theme=light] .ticket.sell{--tbg:linear-gradient(180deg,#FCE4E9 0%,#FFFFFF 78%)}
+:root[data-theme=light] .ticket .acc{display:none}
+:root[data-theme=light] .ticket .pill{border-radius:99px}
+:root[data-theme=light] .ticket .mg{border-radius:9px}
+:root[data-theme=light] .ticket .chart,:root[data-theme=light] .ichart{border-radius:12px}
+:root[data-theme=light] .anom{border-radius:14px}
+:root[data-theme=light] #inspector{border-radius:20px;border-color:var(--hair);background:#FFFFFF;box-shadow:0 20px 48px rgba(20,28,45,.18)}
+:root[data-theme=light] .ob-toast{border-radius:18px}
+
+/* phone and tablet */
+:root[data-theme=light] #stack .phnav{background:rgba(238,240,243,.9);border-bottom-color:var(--hair)}
+:root[data-theme=light] #stack .phn::after{background:#FF9500}
+:root[data-theme=light] #stack .phpick{border-radius:16px;border-color:var(--hair);background:#FFFFFF;box-shadow:0 2px 8px rgba(20,28,45,.05)}
+:root[data-theme=light] #stack .phpick .mg{border-radius:9px}
+:root[data-theme=light] #stack .schips .chip{border-radius:12px;border-color:var(--hair)}
+:root[data-theme=light] #stack .schips .chip .strip i{border-radius:2px}
+:root[data-theme=light] #stack .phtab{background:#FFFFFF}
+:root[data-theme=light] #stack .phtab.on,:root[data-theme=light] #stack .phf.on:not(.side){background:#12151C;border-color:#12151C;color:#FFFFFF}
+:root[data-theme=light] #stack .phf.on:not(.side) b{color:rgba(255,255,255,.75)}
+:root[data-theme=light] #stack .phsearch input{border-radius:99px;background:var(--raised)}
+:root[data-theme=light] #stack .sheet{border-radius:26px 26px 0 0;border-color:var(--hair)}
+:root[data-theme=light] #stack.phside .phsheet{border-radius:26px 0 0 0}
+:root[data-theme=light] #stack.phside .phsheet.dockl{border-radius:0 26px 0 0}

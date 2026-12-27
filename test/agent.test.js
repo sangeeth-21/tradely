@@ -295,6 +295,45 @@ test('backtest: a candle touching both sides is a stop, a gap fills worse, limit
   assert.ok(r.n <= 2 && r.net >= -200 && r.net < 0 && r.cost > 0);
 });
 
+test('from before the open it waits, buys, watches and sells by itself, and lists each buy and sell', async t => {
+  const x = rig(t);
+  Object.assign(x.agent.settings, { exit_mode: 'percent', profit_pct: 3, loss_pct: 1.5 });
+  for (const early of ['08:50', '09:14', '09:16', '09:29']) await x.step(early);
+  assert.equal(x.asked, 0);
+  assert.deepEqual(x.agent.status().orders, []);
+  await x.step('09:30');
+  const [buy] = x.agent.status().orders;
+  assert.deepEqual([buy.side, buy.purpose, buy.label, buy.net], ['BUY', 'ENTRY', 'TCS', null]);
+  await x.step('09:40', 1010);
+  assert.equal(x.agent.status().orders.length, 1);
+  await x.step('09:50', 1032);
+  const [sale] = x.agent.status().orders;
+  assert.deepEqual([sale.side, sale.purpose, sale.qty], ['SELL', 'TARGET', buy.qty]);
+  assert.ok(sale.price >= buy.price * 1.029 && sale.net > 0);
+});
+
+test('switched on without a Zerodha login: one reminder on a trading day, none on a holiday or weekend', async t => {
+  const x = rig(t);
+  x.connected = false;
+  const said = () => x.events().filter(e => e.startsWith('LOGIN')).length;
+  const tick = async when => { x.time = Date.parse(`${when}:00+05:30`); await x.agent.tick(); };
+  await tick('2026-12-24T08:00');
+  await tick('2026-12-25T10:00'); // Christmas
+  await tick('2026-12-26T10:00'); // Saturday
+  assert.equal(said(), 0);
+  await tick('2026-12-28T08:31');
+  await tick('2026-12-28T09:20');
+  x.agent.remindedOn = null; // a restart
+  await tick('2026-12-28T10:00');
+  assert.equal(said(), 1);
+  assert.equal(x.radar.alerts.items.filter(a => a.title === 'Zerodha login needed').length, 1);
+  await tick('2026-12-29T08:31');
+  assert.equal(said(), 2);
+  x.agent.settings.enabled = false;
+  await tick('2026-12-30T08:31');
+  assert.equal(said(), 2);
+});
+
 test('AI Trader page and its routes', async t => {
   const x = rig(t);
   await x.step('10:00');

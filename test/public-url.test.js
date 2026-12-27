@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -17,6 +18,11 @@ const tmp = t => {
   return dir;
 };
 
+// the signed cookie of a login made up for this test
+const LOGIN = JSON.stringify({ user: 'me', salt: 's', hash: 'h', secret: 'k' });
+const UNTIL = Date.now() + 1e6;
+const Cookie = `tradely_session=${UNTIL}.${crypto.createHmac('sha256', 'k').update(`me|${UNTIL}`).digest('hex')}`;
+
 async function start(t, publicUrl) {
   const dir = tmp(t);
   const svc = new TredyeFlowService({
@@ -25,6 +31,7 @@ async function start(t, publicUrl) {
     zerodhaMcp: { accessToken: '', mcpUrl: 'http://127.0.0.1:9/mcp', tokenFile: path.join(dir, 't.json'), instrumentsFile: path.join(dir, 'i.json') },
   });
   svc.initiateZerodhaMcpLogin = async redirectUri => ({ redirectUri });
+  if (publicUrl.startsWith('https')) fs.writeFileSync(path.join(dir, 'site-login.json'), LOGIN);
   process.env.PUBLIC_URL = publicUrl;
   let server;
   try {
@@ -49,13 +56,13 @@ async function start(t, publicUrl) {
 
 test('public address: only the site itself may be asked, may change things, and gets the Zerodha login back', async t => {
   const req = await start(t, 'https://site.example/');
-  assert.equal((await req('GET', '/', { Host: 'site.example' })).status, 200);
-  assert.equal((await req('GET', '/')).status, 200, 'the health check on the server itself');
+  assert.equal((await req('GET', '/', { Cookie, Host: 'site.example' })).status, 200);
+  assert.equal((await req('GET', '/api/health')).status, 200, 'the health check on the server itself');
   assert.equal((await req('GET', '/', { Host: 'other.example' })).status, 403);
   assert.equal((await req('GET', '/', { Host: 'site.example.evil.com' })).status, 403);
-  const login = await req('POST', '/api/zerodha/login', { Host: 'site.example', Origin: 'https://site.example' });
+  const login = await req('POST', '/api/zerodha/login', { Cookie, Host: 'site.example', Origin: 'https://site.example' });
   assert.equal(JSON.parse(login.body).redirectUri, 'https://site.example/api/zerodha/callback');
-  assert.equal((await req('POST', '/api/zerodha/login', { Host: 'site.example', Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await req('POST', '/api/zerodha/login', { Cookie, Host: 'site.example', Origin: 'https://evil.example' })).status, 403);
 });
 
 test('public address: without it the site answers on this computer only, and plain http is refused', async t => {

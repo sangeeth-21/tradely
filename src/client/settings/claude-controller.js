@@ -21,8 +21,10 @@
     model.value = s.settings.model;
     $('claudeBadge').className = `status-pill ${c ? (c.ok ? 'ok' : 'err') : ''}`;
     $('claudeBadge').textContent = c ? (c.ok ? 'Connected' : 'Not connected') : 'Checking…';
-    $('claudeMeta').textContent = !c ? '' : !c.ok ? c.note : c.via === 'key' ? 'Connected with your API key. Each request is billed to your Claude Platform account.' : `Connected through the Claude Code login on this computer${c.plan ? ` (${c.plan} plan)` : ''}. Requests use your plan’s allowance.`;
+    $('claudeMeta').textContent = !c ? '' : !c.ok ? c.note : c.via === 'key' ? 'Connected with your API key. Each request is billed to your Claude Platform account.' : `Logged in with Claude Code${c.plan ? ` (${c.plan} plan)` : ''}. Requests use your plan’s allowance.${c.until ? ` This login lasts until ${new Date(c.until).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })}.` : ''}`;
     $('claudeRemove').hidden = c?.via !== 'key';
+    $('claudeLogin').hidden = !c || c.via === 'key'; // a saved key is used first, so a login would change nothing
+    $('claudeLogin').textContent = c?.ok ? 'Log in again' : 'Log in with Claude';
     $('claudeMode').textContent = `The AI Trader is ${s.enabled ? 'on' : 'off'} and uses paper money. It cannot place real Zerodha orders.`;
   }
   /** One action at a time, with its result in words. */
@@ -54,5 +56,23 @@
   });
   $('claudeRemove').addEventListener('click', ev => run(ev.target, 'Removing…', async () => show(await call('/api/agent/claude-key', { key: '' })), () => 'API key removed.'));
   $('claudeTest').addEventListener('click', ev => run(ev.target, 'Asking Claude…', () => call('/api/agent/test-claude', {}), r => `Claude answered in ${(r.ms / 1000).toFixed(1)} seconds.`));
+  const codeForm = $('claudeCodeForm');
+  $('claudeLogin').addEventListener('click', ev => run(ev.target, 'Asking Claude for a login page…', async () => {
+    const { url } = await call('/api/agent/claude-login', {});
+    $('claudeLoginLink').href = url;
+    $('claudeCode').value = '';
+    codeForm.hidden = false;
+    $('claudeLoginLink').focus();
+  }, () => 'Ready. The login page works for 10 minutes.'));
+  codeForm.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const code = $('claudeCode').value.trim();
+    if (!code) return say('Paste the code first.', 'err');
+    run($('claudeCodeSend'), 'Finishing the login…', async () => {
+      codeForm.hidden = true; // a code works once, right or wrong
+      show(await call('/api/agent/claude-login/code', { code }));
+    }, () => 'Claude is logged in.');
+  });
+  $('claudeCodeCancel').addEventListener('click', () => { codeForm.hidden = true; say(''); });
   load();
 })();

@@ -23,4 +23,5 @@ data/*.json
 # files the trader-* skills write (portfolio, orders, alerts)
 /trader/
 data/day-history/
+data/backups/
 __pycache__/

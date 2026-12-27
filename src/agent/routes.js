@@ -27,6 +27,8 @@ function mountAgent(app, agent) {
   app.post('/api/agent/close', wrap(async () => ({ closed: await agent.closeAll() })));
   app.post('/api/agent/settings', wrap(req => agent.updateSettings(req.body)));
   app.post('/api/agent/claude-key', wrap(req => agent.setClaudeKey(req.body?.key)));
+  app.post('/api/agent/claude-login', wrap(() => agent.claudeLogin.start()));
+  app.post('/api/agent/claude-login/code', wrap(req => agent.finishClaudeLogin(req.body?.code)));
   app.post('/api/agent/test-claude', wrap(() => agent.testClaude()));
 }
 

@@ -69,7 +69,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and paper broker, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address and the database migration — 178 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and paper broker, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 183 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
 | `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
@@ -121,7 +121,7 @@ The older Upstox and Tredye clients are still in `src/` for the tests and the of
 
 Every finished 5-minute candle, code finds setups and drops whatever breaks a limit. Claude then picks one or none. A fresh price and the whole risk check follow before the paper order. Stops, targets and the 15:15 exit run every 5 seconds without Claude.
 
-- **Claude account:** connect it under Settings, Claude. It uses the Claude Code login on this computer, or an API key from platform.claude.com where Claude Code is not installed (checked first, then saved to `.env`). The model is Opus 5.6 unless you choose Sonnet 5.6. It asks at most 40 short questions a day.
+- **Claude account:** connect it under Settings, Claude. “Log in with Claude” uses Claude Code's own login: open the page, approve, paste the code back. Or add an API key from platform.claude.com where Claude Code is not installed (checked first, then saved to `.env`). The model is Opus 5.6 unless you choose Sonnet 5.6. It asks at most 40 short questions a day.
 - **Limits at the start:** ₹10,000 paper balance, 1% risk per trade, 2% a day, 5% a week, 2 trades a day, one position at a time, no leverage, nothing overnight.
 - **No real orders:** the app contains no live broker, and refuses every Zerodha call that could change your account. `LIVE_TRADING_ENABLED=true` makes the agent refuse to run.
 - **Past test:** over 52 sessions the rules lost ₹1,084 of ₹10,000 after charges (61 trades, 37.7% won). Claude's choices are not part of that test.

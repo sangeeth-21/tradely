@@ -16,6 +16,7 @@
   <script defer src="/rail-alerts.js"></script>
   <script defer src="/settings.js"></script>
   <script defer src="/static/settings/claude-controller.js"></script>
+  <script defer src="/static/settings/login-controller.js"></script>
   <script defer src="/static/settings/alerts-controller.js"></script>
 </head>
 <body class="has-ob-rail settings-page">
@@ -25,6 +26,7 @@
         <h1>Settings</h1>
         <span id="settingsMarketPill" class="market-status-pill" role="status" aria-live="off" title="NSE session status (IST)">NSE Closed · opens —</span>
       </div>
+      <form method="post" action="/api/logout" id="logoutForm" hidden><button class="btn-ui">Log out</button></form>
       <a href="/" class="btn-ui">← Home</a>
     </header>
 
@@ -88,17 +90,28 @@
         <span id="claudeBadge" class="status-pill">Checking…</span>
       </div>
       <p id="claudeMeta" class="help-text"></p>
+      <div class="btn-row">
+        <button type="button" id="claudeLogin" class="btn-ui" hidden>Log in with Claude</button>
+        <button type="button" id="claudeTest" class="btn-ui">Test Claude</button>
+        <a href="/app/trader" class="btn-ui">Open AI Trader</a>
+      </div>
+      <form id="claudeCodeForm" hidden novalidate>
+        <p class="help-text">1. <a id="claudeLoginLink" target="_blank" rel="noopener noreferrer">Open the Claude login page</a> and approve the access.</p>
+        <div class="field"><label for="claudeCode">2. Paste the code Claude shows you</label><input id="claudeCode" class="control" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        <div class="btn-row">
+          <button type="submit" id="claudeCodeSend" class="btn-ui">Finish login</button>
+          <button type="button" id="claudeCodeCancel" class="btn-ui">Cancel</button>
+        </div>
+      </form>
       <form id="claudeForm" novalidate>
         <div class="field-row">
           <div class="field"><label for="claudeModel">Model</label><select id="claudeModel" class="control"></select></div>
-          <div class="field"><label for="claudeKey">API key (only without a Claude Code login)</label><input type="password" id="claudeKey" class="control" placeholder="sk-ant-…" autocomplete="new-password" autocapitalize="none" spellcheck="false"></div>
+          <div class="field"><label for="claudeKey">API key (only if you do not log in with Claude)</label><input type="password" id="claudeKey" class="control" placeholder="sk-ant-…" autocomplete="new-password" autocapitalize="none" spellcheck="false"></div>
         </div>
         <p class="help-text">Create a key at <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a>. It is checked, then kept in the .env file on this computer, and never shown again.</p>
         <div class="btn-row">
           <button type="submit" id="claudeSave" class="btn-ui">Save key</button>
-          <button type="button" id="claudeTest" class="btn-ui">Test Claude</button>
           <button type="button" id="claudeRemove" class="btn-ui" hidden>Remove key</button>
-          <a href="/app/trader" class="btn-ui">Open AI Trader</a>
         </div>
         <div id="claudeMsg" class="form-status" role="status" aria-live="polite"></div>
       </form>

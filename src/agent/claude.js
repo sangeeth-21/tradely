@@ -20,12 +20,13 @@ function binary() {
   return dirs.map(d => path.join(d, 'claude')).find(f => fs.existsSync(f)) || null;
 }
 
+const cleanEnv = () => Object.fromEntries(KEEP_ENV.filter(k => process.env[k]).map(k => [k, process.env[k]]));
+
 function run(args, input = '', timeout = TIMEOUT) {
   const file = binary();
   if (!file) return Promise.reject(new Error('Claude Code is not installed on this computer'));
-  const env = Object.fromEntries(KEEP_ENV.filter(k => process.env[k]).map(k => [k, process.env[k]]));
   return new Promise((resolve, reject) => {
-    const p = spawn(file, args, { env, cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'ignore'] });
+    const p = spawn(file, args, { env: cleanEnv(), cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'ignore'] });
     let out = '';
     const timer = setTimeout(() => {
       p.kill('SIGKILL');
@@ -105,10 +106,10 @@ async function account(model = Object.keys(MODELS)[0]) {
   if (!binary()) return { ok: false, note: 'Claude is not connected. Add an API key on the Settings page, or install Claude Code on this computer and sign in.' };
   try {
     const s = JSON.parse(await run(['auth', 'status'], '', 15000));
-    return s.loggedIn ? { ok: true, via: 'login', plan: s.subscriptionType || s.authMethod || null } : { ok: false, note: 'Claude is not signed in. Add an API key on the Settings page, or open Terminal, run "claude" and sign in.' };
+    return s.loggedIn ? { ok: true, via: 'login', plan: s.subscriptionType || s.authMethod || null, until: s.loginExpiresAt || null } : { ok: false, note: 'Claude is not signed in. Click “Log in with Claude” on the Settings page.' };
   } catch (err) {
     return { ok: false, note: err.message };
   }
 }
 
-module.exports = { ask, askApi, account, checkKey, MODELS };
+module.exports = { ask, askApi, account, checkKey, binary, cleanEnv, MODELS };

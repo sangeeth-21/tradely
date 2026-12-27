@@ -11,6 +11,7 @@ const { mountRadar } = require('../radar/routes');
 const { mountAgent } = require('../agent/routes');
 const { mountSkills } = require('../skills/routes');
 const { mountDayTrader } = require('../daytrader/routes');
+const { mountLogin, readLogin } = require('./login');
 const { cleanNote, NOTE_KINDS } = require('../engine/notes');
 const {
   getOrderBlockCssBundle,
@@ -94,6 +95,11 @@ function createDashboardServer(appController) {
     }
     return next();
   });
+
+  // On a server every page and every request below needs the site's login
+  const login = readLogin(path.join(path.dirname(appController.livePathsDir), 'site-login.json'));
+  if (site && !login) throw new Error('PUBLIC_URL is set but the site has no password. Run: npm run set-password');
+  mountLogin(app, login, { secure: Boolean(site) });
 
   // Gzip / Deflate compression for all HTML, CSS, JS, fonts, and API JSON (skip SSE stream)
   app.use(
@@ -490,6 +496,9 @@ function createDashboardServer(appController) {
   });
   app.get('/static/settings/alerts-controller.js', (_req, res) => {
     res.sendFile(path.join(CLIENT_SETTINGS_DIR, 'alerts-controller.js'));
+  });
+  app.get('/static/settings/login-controller.js', (_req, res) => {
+    res.sendFile(path.join(CLIENT_SETTINGS_DIR, 'login-controller.js'));
   });
   app.get('/static/settings/claude-controller.js', (_req, res) => {
     res.sendFile(path.join(CLIENT_SETTINGS_DIR, 'claude-controller.js'));

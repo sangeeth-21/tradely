@@ -16,6 +16,7 @@ const { readQuote, fill, fillExit, result, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
 const { r2 } = require('./fees');
 const claude = require('./claude');
+const { ClaudeLogin } = require('./claude-login');
 const { Skills } = require('../skills');
 
 const SETTINGS = { enabled: false, killed: false, stocks: true, options: true, model: 'claude-opus-5-6', min_confidence: 60, skills: [], ...DEFAULTS };
@@ -50,13 +51,14 @@ const agrees = v => (v > 0 ? 'agrees with this trade' : v < 0 ? 'is against this
 const bad = msg => Object.assign(new Error(msg), { status: 400 });
 
 class TradingAgent {
-  constructor(service, { dir, ask = claude.ask, account = claude.account, checkKey = claude.checkKey, skills = new Skills(), sleep = ms => new Promise(r => setTimeout(r, ms)), live = process.env.LIVE_TRADING_ENABLED } = {}) {
+  constructor(service, { dir, ask = claude.ask, account = claude.account, checkKey = claude.checkKey, skills = new Skills(), claudeLogin = new ClaudeLogin(), sleep = ms => new Promise(r => setTimeout(r, ms)), live = process.env.LIVE_TRADING_ENABLED } = {}) {
     this.service = service;
     this.dir = dir;
     this.ask = ask;
     this.readAccount = () => account(this.settings.model);
     this.checkKey = checkKey;
     this.skills = skills;
+    this.claudeLogin = claudeLogin;
     this.sleep = sleep;
     this.store = new AgentStore(service.store.db, () => this.now());
     this.settings = { ...SETTINGS, ...(service.store.getSetting('agent') || {}) };
@@ -565,6 +567,15 @@ class TradingAgent {
   }
 
   /** A real question to Claude, so the user can see the account works. Never trades. */
+  /** The second step of the Claude Code login: the code Claude showed. */
+  async finishClaudeLogin(code) {
+    await this.claudeLogin.finish(code);
+    this.claudeError = null;
+    this.store.event('SETTINGS', 'Claude Code signed in from the Settings page');
+    await this.refreshAccounts();
+    return this.status();
+  }
+
   async testClaude() {
     this.claudeAccount = await this.readAccount();
     if (!this.claudeAccount.ok) throw bad(this.claudeAccount.note);

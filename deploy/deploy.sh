@@ -40,7 +40,9 @@ activate() {
   for _ in $(seq 45); do
     sleep 1
     # the version that answers must be the one just started
-    if curl -fsS -m 5 -o /dev/null http://127.0.0.1:4600/ 2>/dev/null && curl -fsS -m 5 http://127.0.0.1:4600/api/radar/status 2>/dev/null | grep -q '"total"'; then return 0; fi
+    if curl -fsS -m 5 http://127.0.0.1:4600/api/health 2>/dev/null | grep -q '"ok":true'; then return 0; fi
+    # versions from before the login page have no health address
+    if curl -fsS -m 5 http://127.0.0.1:4600/api/radar/status 2>/dev/null | grep -q '"total"'; then return 0; fi
   done
   return 1
 }

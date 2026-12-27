@@ -13,7 +13,7 @@ Every push to `main` runs all the tests on GitHub and, only if they pass, puts t
 | --- | --- |
 | `/var/www/tradely/current` | The version that is running |
 | `/var/www/tradely/releases` | The last 3 versions |
-| `/var/www/tradely/shared/data` | Database, Zerodha login and saved prices. A deploy never replaces them |
+| `/var/www/tradely/shared/data` | Database, Zerodha login, the site's own login and saved prices. A deploy never replaces them |
 | `/var/www/tradely/shared/.env` | Settings and keys. Never in Git |
 
 ## Everyday commands, on the server as root
@@ -22,15 +22,15 @@ Every push to `main` runs all the tests on GitHub and, only if they pass, puts t
 systemctl status tradely          # is it running
 journalctl -u tradely -n 100      # its log
 systemctl restart tradely
-openssl passwd -6                 # a new password: put admin:<result> in /etc/nginx/tradely.htpasswd
+cd /var/www/tradely/current && runuser -u tradely -- npm run set-password && systemctl restart tradely   # a new password
 ```
 
 To deploy the same version again: GitHub → Actions → Test and deploy → Run workflow. To go back to an older version, revert the commit and push.
 
 ## Setting up a server
 
-Copy `deploy/` to the server and run `setup-server.sh <site host> <deploy public key file>` as root. Run it again after changing a file in `deploy/`: a normal deploy does not change the server's own files.
+Run `npm run set-password` in a copy of the project and put the `data/site-login.json` it makes in `/var/www/tradely/shared/data`, owned by `tradely` with mode 600 (the first run of the script below makes the folder and then stops to ask for it). Copy `deploy/` to the server and run `setup-server.sh <site host> <deploy public key file>` as root. Run it again after changing a file in `deploy/`: a normal deploy does not change the server's own files.
 
 GitHub needs four Actions secrets: `DEPLOY_SSH_KEY` (private key), `DEPLOY_KNOWN_HOSTS` (the server's host key line), `DEPLOY_TARGET` (`tradely@server`) and `DEPLOY_PORT`.
 
-The site has no login of its own, so the web server's password must stay on: anyone who gets past it can use the Zerodha connection and the settings. Trading is on paper only.
+The site asks for its password on its own login page and refuses to start with `PUBLIC_URL` set and no password. Five wrong tries block a visitor for 15 minutes. A new password logs every device out. Claude is connected from Settings with “Log in with Claude”. Trading is on paper only.

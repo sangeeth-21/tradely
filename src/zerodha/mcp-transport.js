@@ -122,6 +122,20 @@ function isAuthErrorText(msg) {
  * Lightweight MCP JSON-RPC 2.0 client supporting Streamable HTTP, legacy HTTP+SSE,
  * and stdio subprocesses (`mcp-remote` or local `kite-mcp-server` binary).
  */
+/**
+ * This app only reads from Zerodha. The hosted server's login can also place orders (after an approval), so
+ * anything that could change the account is refused here, below every caller.
+ */
+function assertReadOnly(names, args) {
+  for (const name of [].concat(names)) {
+    const mode = args?.mode;
+    const changes =
+      /^(place|modify|cancel|delete|create|update|convert|exit)/i.test(name) || /^(place|modify|cancel|delete|create|update|convert|exit|logout|permissions)/i.test(mode || '') ||
+      (/^(orders|gtt|alerts|mutual_funds)$/i.test(name) && mode !== 'list');
+    if (changes) throw Object.assign(new Error(`Blocked: this app never sends orders to Zerodha (${name}${mode ? ` ${mode}` : ''})`), { status: 403 });
+  }
+}
+
 class McpTransportClient extends EventEmitter {
   constructor(options = {}) {
     super();
@@ -266,6 +280,7 @@ class McpTransportClient extends EventEmitter {
         const err = new Error('Zerodha MCP rate limited (HTTP 429)');
         err.status = 429;
         if (Number.isFinite(retryAfter) && retryAfter > 0) err.retryAfterSec = retryAfter;
+        err.detail = bodyText.slice(0, 200).trim();
         throw err;
       }
 
@@ -274,7 +289,7 @@ class McpTransportClient extends EventEmitter {
         const msg =
           parsedErr?.error?.message ||
           parsedErr?.message ||
-          `Zerodha MCP HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 200)}` : ''}`;
+          `Zerodha MCP HTTP ${res.status}${/^\s*</.test(bodyText) ? ': Zerodha\'s server is not answering properly' : bodyText ? `: ${bodyText.slice(0, 200)}` : ''}`;
         const err = new Error(msg);
         err.status = res.status;
         throw err;
@@ -583,12 +598,14 @@ class McpTransportClient extends EventEmitter {
   }
 
   async callTool(nameOrCandidates, argsOrBuilder = {}) {
+    if (typeof argsOrBuilder !== 'function') assertReadOnly(nameOrCandidates, argsOrBuilder);
     await this.ensureInitialized();
     const candidates = Array.isArray(nameOrCandidates) ? nameOrCandidates : [nameOrCandidates];
     let toolDef = this.getToolDefinition(candidates);
     let toolName = toolDef?.name || candidates[0];
 
     const args = typeof argsOrBuilder === 'function' ? argsOrBuilder(toolDef) : argsOrBuilder;
+    assertReadOnly(toolName, args);
     try {
       const result = await this.request('tools/call', {
         name: toolName,
@@ -616,6 +633,7 @@ class McpTransportClient extends EventEmitter {
 
 module.exports = {
   McpTransportClient,
+  assertReadOnly,
   parseSseJsonMessages,
   unwrapMcpToolResult,
   tryParseJsonPayload,

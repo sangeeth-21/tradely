@@ -1,17 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light dark">
-  <script>(function(){try{var m=/(?:^|;\s*)ob_theme=(light|dark)(?:;|$)/.exec(document.cookie);var ov=m?m[1]:null;var mqL=window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)');var mqD=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)');var sys=(mqL&&mqL.matches)?'light':(mqD&&mqD.matches)?'dark':'dark';var t=ov||sys;var r=document.documentElement;r.setAttribute('data-theme',t);r.style.colorScheme=t;var mc=document.querySelector('meta[name="color-scheme"]');if(mc)mc.content=ov||'light dark';}catch(e){}})();</script>
-  <title>Settings · Upstox API &amp; Terminal</title>
+  <meta name="color-scheme" content="light">
+  <title>Settings · Tradely</title>
+  <script src="/splash.js"></script>
+<link rel="icon" href="data:,">
   <link rel="stylesheet" href="/vendor/fonts.css">
   <link rel="stylesheet" href="/theme-ob.css">
   <link rel="stylesheet" href="/static/settings/settings.css">
+  <link rel="stylesheet" href="/rail.css">
   <script defer src="/market-hours.js"></script>
   <script defer src="/nav-rail.js"></script>
+  <script defer src="/rail-alerts.js"></script>
   <script defer src="/settings.js"></script>
+  <script defer src="/static/settings/claude-controller.js"></script>
+  <script defer src="/static/settings/alerts-controller.js"></script>
 </head>
 <body class="has-ob-rail settings-page">
   <main class="settings-main">
@@ -20,242 +25,119 @@
         <h1>Settings</h1>
         <span id="settingsMarketPill" class="market-status-pill" role="status" aria-live="off" title="NSE session status (IST)">NSE Closed · opens —</span>
       </div>
-      <a href="/app/orderblock" class="btn-ui">← Back to Order Block</a>
+      <a href="/" class="btn-ui">← Home</a>
     </header>
-
-    <section class="card-section" id="upstoxSection" aria-labelledby="upstoxHeading">
-      <div class="card-head">
-        <h2 id="upstoxHeading">Upstox API</h2>
-        <span id="upstoxStatusBadge" class="status-pill">Checking…</span>
-      </div>
-
-      <p id="upstoxTokenMeta" class="help-text">
-        Use a <strong>1-Year Analytics Token</strong> below so you never have to log in or enter keys daily.
-      </p>
-
-      <form id="upstoxTokenForm" aria-labelledby="upstoxTokenHeading" method="POST" action="/api/upstox/token" novalidate>
-        <div class="field full" style="margin-bottom:10px;">
-          <h3 id="upstoxTokenHeading" class="subhead">One-Time Login (1-Year Analytics Token)</h3>
-          <p id="upstoxTokenHelp" class="help-text">
-            This dashboard only reads market quotes, historical candles &amp; WebSocket ticks (no order placement).
-            Generate an <strong>Analytics Token</strong> once a year in
-            <a href="https://account.upstox.com/developer/apps" target="_blank" rel="noopener">Upstox Developer Apps → Analytics</a>
-            and paste it below (no Static IP needed).
-          </p>
-        </div>
-
-        <fieldset class="rule-group">
-          <legend class="visually-hidden">Upstox 1-Year Analytics Token</legend>
-
-          <div class="field full">
-            <label for="upstoxAnalyticsToken">Analytics Access Token <span id="analyticsReqStar" aria-hidden="true">*</span></label>
-            <div class="input-wrap">
-              <input
-                type="password"
-                id="upstoxAnalyticsToken"
-                name="token"
-                class="control"
-                required
-                minlength="20"
-                placeholder="Paste 1-Year Analytics Token"
-                autocomplete="new-password"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                enterkeyhint="done"
-                aria-describedby="upstoxTokenHelp"
-                data-error="upstoxTokenError"
-              >
-              <button
-                type="button"
-                id="toggleAnalyticsBtn"
-                class="btn-ui"
-                aria-pressed="false"
-                aria-label="Show Analytics Token"
-                aria-describedby="toggleAnalyticsWarn"
-              >Show</button>
-              <span id="toggleAnalyticsWarn" class="visually-hidden">Warning: this will display your Analytics Token on screen.</span>
-            </div>
-            <div id="upstoxTokenError" class="error-msg">
-              <span role="img" aria-label="Error">❌</span> Paste a valid Upstox Analytics Token (at least 20 characters).
-            </div>
-          </div>
-        </fieldset>
-
-        <div class="btn-row">
-          <button type="submit" id="upstoxSaveTokenBtn" class="btn-ui">Save 1-Year Token</button>
-          <button type="button" id="upstoxDisconnectBtn" class="btn-ui" hidden>Disconnect</button>
-        </div>
-        <div id="upstoxTokenStatusMsg" class="form-status" role="status" aria-live="polite"></div>
-      </form>
-
-      <details id="upstoxOAuthDetails" class="oauth-disclosure">
-        <summary>
-          Daily OAuth Login (API Key &amp; Secret · resets daily at 03:30 AM IST)
-          <span id="oauthKeysSummaryPill" class="summary-pill"></span>
-        </summary>
-        <div class="disclosure-body">
-          <p class="help-text">
-            Standard OAuth tokens expire every day at 03:30 AM IST per Upstox/SEBI rules. Your saved API Key &amp; Secret stay stored on this server — leave them blank to log in again with your saved keys, or paste new ones to update.
-          </p>
-
-          <div class="field">
-            <label for="upstoxRedirectCode">Redirect URL (<a href="https://account.upstox.com/developer/apps/createapp" target="_blank" rel="noopener" style="color:var(--s-accent);">Upstox App</a>)</label>
-            <div class="redirect-row">
-              <code id="upstoxRedirectCode">http://localhost:4600/api/upstox/callback</code>
-              <button type="button" id="copyRedirectBtn" class="btn-ui">Copy</button>
-            </div>
-          </div>
-
-          <form id="upstoxForm" aria-label="Upstox Daily OAuth Credentials" method="POST" action="/api/upstox/config" novalidate>
-            <fieldset class="rule-group">
-              <legend class="visually-hidden">Upstox OAuth Credentials</legend>
-
-              <div class="field full">
-                <label for="upstoxApiKey">API Key</label>
-                <input
-                  type="text"
-                  id="upstoxApiKey"
-                  name="apiKey"
-                  class="control"
-                  minlength="8"
-                  placeholder="Paste Upstox API Key"
-                  autocomplete="off"
-                  autocorrect="off"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  enterkeyhint="next"
-                  data-error="upstoxKeyError"
-                >
-                <div id="upstoxKeyError" class="error-msg">
-                  <span role="img" aria-label="Error">❌</span> Enter a valid Upstox API Key (at least 8 characters).
-                </div>
-              </div>
-
-              <div class="field full">
-                <label for="upstoxApiSecret">API Secret</label>
-                <div class="input-wrap">
-                  <input
-                    type="password"
-                    id="upstoxApiSecret"
-                    name="apiSecret"
-                    class="control"
-                    minlength="6"
-                    placeholder="Paste Upstox API Secret"
-                    autocomplete="current-password"
-                    autocorrect="off"
-                    autocapitalize="none"
-                    spellcheck="false"
-                    enterkeyhint="done"
-                    data-error="upstoxSecretError"
-                  >
-                  <button
-                    type="button"
-                    id="toggleSecretBtn"
-                    class="btn-ui"
-                    aria-pressed="false"
-                    aria-label="Show API Secret"
-                    aria-describedby="toggleSecretWarn"
-                  >Show</button>
-                  <span id="toggleSecretWarn" class="visually-hidden">Warning: this will display your API Secret on screen.</span>
-                </div>
-                <div id="upstoxSecretError" class="error-msg">
-                  <span role="img" aria-label="Error">❌</span> Enter a valid Upstox API Secret (at least 6 characters).
-                </div>
-              </div>
-            </fieldset>
-
-            <div class="btn-row">
-              <button type="submit" id="upstoxConnectBtn" class="btn-ui">Save &amp; Login with Upstox</button>
-            </div>
-            <div id="upstoxStatusMsg" class="form-status" role="status" aria-live="polite"></div>
-          </form>
-        </div>
-      </details>
-    </section>
 
     <section class="card-section" id="zerodhaMcpSection" aria-labelledby="zerodhaMcpHeading">
       <div class="card-head">
-        <h2 id="zerodhaMcpHeading">Zerodha Kite MCP</h2>
-        <span id="zerodhaStatusBadge" class="status-pill">Not connected</span>
+        <h2 id="zerodhaMcpHeading">Zerodha</h2>
+        <span id="zerodhaStatusBadge" class="status-pill">Checking…</span>
       </div>
 
       <p id="zerodhaMeta" class="help-text">
-        Connect via Zerodha's Kite Model Context Protocol (MCP) server (<code>https://mcp.kite.trade/mcp</code>, Streamable HTTP or HTTP+SSE) for quotes, market depth, historical candles &amp; futures OI.
+        All prices, candles and open interest come from your Zerodha account. This site only reads market data and never places orders.
       </p>
+      <p id="zerodhaFeed" class="help-text" role="status"></p>
 
-      <div class="field-row" style="margin-bottom:12px;">
-        <div class="field">
-          <label for="marketProviderSelect">Active Market Data Provider</label>
-          <select id="marketProviderSelect" class="control">
-            <option value="upstox">Upstox API</option>
-            <option value="zerodha_mcp">Zerodha Kite MCP</option>
-          </select>
-        </div>
-        <div class="field" style="display:flex;align-items:flex-end;">
-          <button type="button" id="switchProviderBtn" class="btn-ui">Apply Provider</button>
-        </div>
-      </div>
-
-      <form id="zerodhaMcpForm" aria-label="Zerodha Kite MCP Configuration" method="POST" action="/api/zerodha/config" novalidate>
-        <fieldset class="rule-group">
-          <legend class="visually-hidden">Zerodha MCP Server Settings</legend>
-
-          <div class="field-row">
-            <div class="field">
-              <label for="zerodhaMcpUrl">MCP Server URL</label>
-              <input
-                type="url"
-                id="zerodhaMcpUrl"
-                name="mcpUrl"
-                class="control"
-                value="https://mcp.kite.trade/mcp"
-                placeholder="https://mcp.kite.trade/mcp"
-                autocomplete="off"
-                spellcheck="false"
-              >
-            </div>
-            <div class="field">
-              <label for="zerodhaMcpTransport">Transport</label>
-              <select id="zerodhaMcpTransport" name="mcpTransport" class="control">
-                <option value="auto">Auto</option>
-                <option value="http">Streamable HTTP</option>
-                <option value="sse">HTTP + SSE</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="field full">
-            <label for="zerodhaMcpToken">Bearer / Session Token (optional for hosted OAuth)</label>
-            <div class="input-wrap">
-              <input
-                type="password"
-                id="zerodhaMcpToken"
-                name="token"
-                class="control"
-                placeholder="Paste MCP Bearer Token (or leave blank and click Login via Kite MCP)"
-                autocomplete="new-password"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-              >
-              <button
-                type="button"
-                id="toggleZerodhaTokenBtn"
-                class="btn-ui"
-                aria-pressed="false"
-                aria-label="Show Zerodha MCP Token"
-              >Show</button>
-            </div>
-          </div>
-        </fieldset>
-
+      <form id="zerodhaMcpForm" aria-label="Zerodha connection" method="POST" action="/api/zerodha/config" novalidate>
         <div class="btn-row">
-          <button type="button" id="zerodhaLoginBtn" class="btn-ui">Login via Kite MCP</button>
-          <button type="submit" id="zerodhaVerifyBtn" class="btn-ui">Verify &amp; Activate MCP</button>
+          <button type="button" id="zerodhaLoginBtn" class="btn-ui">Log in with Zerodha</button>
           <button type="button" id="zerodhaDisconnectBtn" class="btn-ui" hidden>Disconnect</button>
         </div>
         <div id="zerodhaStatusMsg" class="form-status" role="status" aria-live="polite"></div>
+
+        <details class="oauth-disclosure">
+          <summary>Advanced connection settings</summary>
+          <div class="disclosure-body">
+            <p class="help-text">You only need these if you run your own Kite MCP server or were given a token.</p>
+            <fieldset class="rule-group">
+              <legend class="visually-hidden">Zerodha server settings</legend>
+              <div class="field-row">
+                <div class="field">
+                  <label for="zerodhaMcpUrl">Server URL</label>
+                  <input type="url" id="zerodhaMcpUrl" name="mcpUrl" class="control" value="https://mcp.kite.trade/mcp" placeholder="https://mcp.kite.trade/mcp" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="field">
+                  <label for="zerodhaMcpTransport">Transport</label>
+                  <select id="zerodhaMcpTransport" name="mcpTransport" class="control">
+                    <option value="auto">Auto</option>
+                    <option value="http">Streamable HTTP</option>
+                    <option value="sse">HTTP + SSE</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field full">
+                <label for="zerodhaMcpToken">Token (optional)</label>
+                <div class="input-wrap">
+                  <input type="password" id="zerodhaMcpToken" name="token" class="control" placeholder="Leave blank to use your Zerodha login" autocomplete="new-password" autocorrect="off" autocapitalize="none" spellcheck="false">
+                  <button type="button" id="toggleZerodhaTokenBtn" class="btn-ui" aria-pressed="false" aria-label="Show Zerodha token">Show</button>
+                </div>
+              </div>
+            </fieldset>
+            <div class="btn-row">
+              <button type="submit" id="zerodhaVerifyBtn" class="btn-ui">Save &amp; check connection</button>
+            </div>
+          </div>
+        </details>
+      </form>
+    </section>
+
+    <section class="card-section" id="claudeSection" aria-labelledby="claudeHeading">
+      <div class="card-head">
+        <h2 id="claudeHeading">Claude for the AI Trader</h2>
+        <span id="claudeBadge" class="status-pill">Checking…</span>
+      </div>
+      <p id="claudeMeta" class="help-text"></p>
+      <form id="claudeForm" novalidate>
+        <div class="field-row">
+          <div class="field"><label for="claudeModel">Model</label><select id="claudeModel" class="control"></select></div>
+          <div class="field"><label for="claudeKey">API key (only without a Claude Code login)</label><input type="password" id="claudeKey" class="control" placeholder="sk-ant-…" autocomplete="new-password" autocapitalize="none" spellcheck="false"></div>
+        </div>
+        <p class="help-text">Create a key at <a href="https://platform.claude.com" target="_blank" rel="noopener">platform.claude.com</a>. It is checked, then kept in the .env file on this computer, and never shown again.</p>
+        <div class="btn-row">
+          <button type="submit" id="claudeSave" class="btn-ui">Save key</button>
+          <button type="button" id="claudeTest" class="btn-ui">Test Claude</button>
+          <button type="button" id="claudeRemove" class="btn-ui" hidden>Remove key</button>
+          <a href="/app/trader" class="btn-ui">Open AI Trader</a>
+        </div>
+        <div id="claudeMsg" class="form-status" role="status" aria-live="polite"></div>
+      </form>
+      <p id="claudeMode" class="help-text"></p>
+    </section>
+
+    <section class="card-section" id="alertsSection" aria-labelledby="alertsHeading">
+      <div class="card-head">
+        <h2 id="alertsHeading">Alerts &amp; Paper Trading</h2>
+        <button type="button" id="alertsTestBtn" class="btn-ui">Send test alert</button>
+      </div>
+      <form id="alertsForm" novalidate>
+        <div class="check-list">
+          <label><input type="checkbox" name="zone"> Price enters a strong stock’s zone</label>
+          <label><input type="checkbox" name="trap"> A liquidity trap appears</label>
+          <label><input type="checkbox" name="top"> A stock enters the top 5</label>
+          <label><input type="checkbox" name="mcx"> Include MCX commodities</label>
+          <label><input type="checkbox" name="paper"> A paper trade fills, or hits its stop or target</label>
+          <label><input type="checkbox" name="paper_eod"> Square off paper trades before the close</label>
+          <label><input type="checkbox" id="alertSound"> Play a sound in this browser</label>
+          <label><input type="checkbox" id="alertDesktop"> Show desktop pop-ups in this browser</label>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="alertMinScore">Minimum strength (0–100)</label><input type="number" id="alertMinScore" name="min_score" class="control" min="0" max="100" step="1" inputmode="numeric"></div>
+          <div class="field"><label for="alertCooldown">Minutes before the same alert repeats</label><input type="number" id="alertCooldown" name="cooldown_min" class="control" min="0" max="240" step="1" inputmode="numeric"></div>
+        </div>
+        <details class="oauth-disclosure">
+          <summary>Telegram (optional)</summary>
+          <div class="disclosure-body">
+            <p class="help-text">Create a bot with @BotFather, send it any message, and get your chat ID from @userinfobot. Alerts are then also sent through Telegram. <span id="telegramStatus"></span></p>
+            <div class="field-row">
+              <div class="field"><label for="telegramToken">Bot token</label><input type="password" id="telegramToken" name="telegram_token" class="control" autocomplete="new-password" spellcheck="false"></div>
+              <div class="field"><label for="telegramChat">Chat ID</label><input type="text" id="telegramChat" name="telegram_chat" class="control" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <button type="button" id="telegramClear" class="btn-ui" hidden>Remove saved token</button>
+          </div>
+        </details>
+        <div class="btn-row"><button type="submit" class="btn-ui">Save alerts</button></div>
+        <div id="alertsStatusMsg" class="form-status" role="status" aria-live="polite"></div>
       </form>
     </section>
 

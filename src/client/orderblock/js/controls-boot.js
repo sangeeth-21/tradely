@@ -228,7 +228,7 @@ if (!OB_PEEK) {
 
 function obControlsMount() {
 
-  // Bind Left Sidebar Rail expand/collapse & theme toggle
+  // Bind Left Sidebar Rail expand/collapse
   const rail = document.getElementById("obSideRail");
   if (rail && !rail._mounted) {
     rail._mounted = true;
@@ -248,37 +248,6 @@ function obControlsMount() {
         });
       });
     }
-    const themeBtns = [...rail.querySelectorAll(".rt-btn")];
-    const syncThemeBtns = (theme) => {
-      themeBtns.forEach(b => {
-        const active = b.dataset.themeSet === theme;
-        b.classList.toggle("on", active);
-        b.setAttribute("aria-pressed", active ? "true" : "false");
-      });
-    };
-    const browserDefaultTheme = () => {
-      if (!window.matchMedia) return "dark";
-      if (window.matchMedia("(prefers-color-scheme: light)").matches) return "light";
-      if (window.matchMedia("(prefers-color-scheme: dark)").matches) return "dark";
-      return "dark";
-    };
-    const curTheme = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-    syncThemeBtns(curTheme);
-    themeBtns.forEach(btn => {
-      btn.addEventListener("click", () => {
-        const nextTheme = btn.dataset.themeSet === "light" ? "light" : "dark";
-        const rendered = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-        if (nextTheme === rendered) return;
-        const sys = browserDefaultTheme();
-        if (nextTheme !== sys) {
-          document.cookie = "ob_theme=" + nextTheme + "; path=/; max-age=31536000; SameSite=Lax";
-        } else {
-          document.cookie = "ob_theme=; path=/; max-age=0; SameSite=Lax";
-        }
-        syncThemeBtns(nextTheme);
-        window.postMessage({ t: "ob-theme", theme: nextTheme }, location.origin);
-      });
-    });
   }
 
   const bar = document.getElementById("obTopBar");
@@ -405,7 +374,7 @@ function obControlsMount() {
     }
   });
 
-  // Live clock ticker + real Upstox connection state + NSE market open/close countdown
+  // Live clock ticker + real Zerodha connection state + NSE market open/close countdown
   const clockEl = document.getElementById("obLiveClock");
   const mktWrap = document.getElementById("obMarketStatus");
   const mktStateEl = document.getElementById("obMarketState");
@@ -427,8 +396,13 @@ function obControlsMount() {
         // the built-in sample stands in when no live stock list is available: never shown as LIVE
         const uni = obMeta().universe || {};
         const sample = uni.source === "SAMPLE";
-        const prefix = st.tokenExpired ? "TOKEN EXPIRED" : stalled ? `STALLED ${obGap(gapS)}` : sample ? "SAMPLE" : (st.state || "LIVE");
-        const nextClk = `${prefix} ${hrs}:${min}:${sec}`;
+        // market closed: the board is the last session's, so it is named by its date, not called live
+        const ses = obMeta().session, closed = !obMktOpen() && obMeta().sessionLive === false && ses
+          ? new Date(`${ses}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).toUpperCase() : "";
+        const prefix = st.tokenExpired ? "TOKEN EXPIRED" : stalled ? `STALLED ${obGap(gapS)}` : sample ? "SAMPLE" : closed ? `${closed} CLOSE` : (st.state || "LIVE");
+        // the page around the frame shows this state in its own bar
+        F.badge = { kind: st.tokenExpired ? "expired" : stalled ? "stalled" : sample ? "sample" : closed ? "closed" : obMktOpen() ? "live" : "idle", text: prefix };
+        const nextClk = closed && !sample && !st.tokenExpired ? prefix : `${prefix} ${hrs}:${min}:${sec}`;
         if (clockEl.textContent !== nextClk) clockEl.textContent = nextClk;
         const box = clockEl.parentElement;
         if (box) {
@@ -605,6 +579,7 @@ function boot() {
   } catch (e) { console.warn('model failed', e); return; }
   computeScale();
   document.body.classList.toggle('stacked', S.stacked); document.documentElement.classList.toggle('stacked', S.stacked);
+  obControlsMount();   // the phone layout needs its status clock too
   let started = false;
   const go = () => {
     if (started) return;

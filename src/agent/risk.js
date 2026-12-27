@@ -1,0 +1,103 @@
+'use strict';
+
+/**
+ * The risk gate: plain code, no AI. Every entry passes here twice, before Claude sees it and again on a fresh
+ * quote just before the order. A refusal is final.
+ */
+const { charges, r2 } = require('./fees');
+
+const DEFAULTS = {
+  capital: 10000,
+  risk_pct: 1, // of equity, per trade
+  daily_loss_pct: 2,
+  weekly_loss_pct: 5,
+  max_trades: 2, // a day
+  max_losses: 2, // in a row, then no more today
+  min_rr: 1.5, // reward for each rupee of risk, after charges
+  max_cost_share: 0.25, // charges and slippage as a share of the money at risk
+};
+/** What the Settings form accepts: [lowest, highest]. */
+const LIMITS = { capital: [1000, 10000000], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5] };
+const SLIPPAGE = { stock: 0.0003, option: 0.005 }; // on each side, on top of the spread
+const MAX_SPREAD = { stock: 0.0015, option: 0.015 };
+const MAX_QUOTE_AGE = 15000; // since we received it
+const MAX_TRADE_AGE = 120000; // since the instrument last traded
+const MAX_CHASE_R = 0.3; // how far price may run past the signal before it is too late
+
+/** Rupees lost at the stop and won at the target for `qty`, with slippage and every charge. */
+function outcome(kind, dir, qty, entry, stop, target, day) {
+  const slip = SLIPPAGE[kind];
+  const inn = entry * (1 + dir * slip);
+  const net = exitPrice => {
+    const out = exitPrice * (1 - dir * slip);
+    const [buy, sell] = dir > 0 ? [inn * qty, out * qty] : [out * qty, inn * qty];
+    return r2(sell - buy - charges(kind, buy, sell, day).total);
+  };
+  return { loss: -net(stop), gain: net(target) };
+}
+
+/**
+ * t: { kind: stock|option, dir, entry, stop, target, lot }. equity and cash in rupees.
+ * The largest quantity whose full loss at the stop fits the budget, or 0.
+ */
+function size(t, { equity, cash, cfg, day }) {
+  const budget = (equity * cfg.risk_pct) / 100;
+  const lot = t.lot || 1;
+  const perUnit = Math.abs(t.entry - t.stop);
+  if (!(perUnit > 0) || !(t.entry > 0)) return { qty: 0, budget };
+  const affordable = cash / (t.entry * (1 + SLIPPAGE[t.kind]) * 1.002); // no leverage; room for the charges
+  let lots = Math.floor(Math.min(budget / perUnit, affordable) / lot);
+  while (lots > 0 && outcome(t.kind, t.dir, lots * lot, t.entry, t.stop, t.target, day).loss > budget) lots--;
+  return { qty: lots * lot, budget };
+}
+
+/**
+ * The whole gate. s: { cfg, equity, cash, day, minute, marketOpen, live, enabled, killed, firstEntry, lastEntry,
+ * tradesToday, lossesInRow, dayPnl, weekPnl, openPositions, busySymbols, usedSignals, now }.
+ * quote is null in the first pass (before Claude); then only quote-free checks run.
+ */
+function evaluate(t, s, quote) {
+  const checks = [];
+  const check = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail });
+  const rs = v => `₹${Math.round(v).toLocaleString('en-IN')}`;
+  const { cfg } = s;
+  check('Agent switched on', s.enabled && !s.killed, s.killed ? 'The emergency stop is on' : s.enabled ? 'On' : 'Off');
+  check('Live data', s.live, s.live ? 'Zerodha connected' : 'No live Zerodha data');
+  check('Trading time', s.marketOpen && s.minute >= s.firstEntry && s.minute <= s.lastEntry, 'New trades only 09:30 to 14:45 on a trading day');
+  check('Trades today', s.tradesToday < cfg.max_trades, `${s.tradesToday} of ${cfg.max_trades}`);
+  check('Losses in a row', s.lossesInRow < cfg.max_losses, `${s.lossesInRow} of ${cfg.max_losses}`);
+  check('One position at a time', s.openPositions === 0, `${s.openPositions} open`);
+  check('Not a repeat', !s.usedSignals.has(t.id) && !s.busySymbols.has(t.symbol), 'One trade per symbol a day');
+
+  let { entry } = t;
+  if (quote) {
+    entry = t.dir > 0 ? quote.ask : quote.bid;
+    const mid = (quote.ask + quote.bid) / 2;
+    const spread = quote.bid > 0 && quote.ask > 0 ? (quote.ask - quote.bid) / mid : Infinity;
+    check('Fresh price', s.now - quote.receivedAt <= MAX_QUOTE_AGE && s.now - quote.tradedAt <= MAX_TRADE_AGE, `Last traded ${Math.max(0, Math.round((s.now - quote.tradedAt) / 1000))} s ago`);
+    check('Narrow spread', spread >= 0 && spread <= MAX_SPREAD[t.kind], Number.isFinite(spread) ? `${(spread * 100).toFixed(2)}%, limit ${(MAX_SPREAD[t.kind] * 100).toFixed(2)}%` : 'No buyers or no sellers');
+    check('Away from the price band', !quote.lower || !quote.upper || (entry > quote.lower * 1.01 && entry < quote.upper * 0.99), `Band ${quote.lower ?? '—'} to ${quote.upper ?? '—'}`);
+    check('Not chasing', t.dir * (entry - t.entry) <= MAX_CHASE_R * Math.abs(t.entry - t.stop), `Signal ${t.entry}, now ${entry}`);
+  }
+  const sane = t.dir * (entry - t.stop) > 0 && t.dir * (t.target - entry) > 0;
+  check('Stop and target', sane, `Stop ${t.stop}, target ${t.target}`);
+
+  const priced = { ...t, entry };
+  const { qty, budget } = sane ? size(priced, s) : { qty: 0, budget: (s.equity * cfg.risk_pct) / 100 };
+  const lot = t.lot || 1;
+  const one = sane ? outcome(t.kind, t.dir, lot, entry, t.stop, t.target, s.day) : { loss: 0, gain: 0 };
+  check('Fits the risk budget', qty > 0, qty ? `${qty} for ${rs(budget)} of risk` : `${t.kind === 'option' ? `One lot of ${lot}` : 'One share'} costs ${rs(entry * lot)} and risks ${rs(one.loss)}; the budget is ${rs(budget)} and cash ${rs(s.cash)}`);
+  const o = qty ? outcome(t.kind, t.dir, qty, entry, t.stop, t.target, s.day) : one;
+  const gross = Math.abs(entry - t.stop) * (qty || lot);
+  const cost = o.loss - gross;
+  check('Charges are small enough', o.loss > 0 && cost <= cfg.max_cost_share * o.loss, `${rs(cost)} of the ${rs(o.loss)} at risk`);
+  const rr = o.loss > 0 ? r2(o.gain / o.loss) : 0;
+  check('Reward for the risk', rr >= cfg.min_rr, `${rr}, needs ${cfg.min_rr}, after charges`);
+  const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
+  const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
+  check('Daily loss limit', s.dayPnl > -dayLimit && -s.dayPnl + o.loss <= dayLimit + 0.01, `Today ${rs(s.dayPnl)}, limit ${rs(-dayLimit)} including this trade`);
+  check('Weekly loss limit', s.weekPnl > -weekLimit && -s.weekPnl + o.loss <= weekLimit + 0.01, `This week ${rs(s.weekPnl)}, limit ${rs(-weekLimit)} including this trade`);
+  return { approved: checks.every(c => c.ok), qty, entry, risk: o.loss, reward: o.gain, rr, checks };
+}
+
+module.exports = { DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome };

@@ -15,6 +15,8 @@
   user-select: none;
 }
 body.stacked .ob-top-bar { display: none; }
+/* the page around the frame shows the market and live state in its own bar */
+.ob-bar-right .ob-market-pill, .ob-bar-right .ob-live-status { display: none; }
 .ob-bar-left, .ob-bar-center, .ob-bar-right {
   display: flex;
   align-items: center;
@@ -51,7 +53,7 @@ body.stacked .ob-top-bar { display: none; }
   display: flex;
   align-items: center;
   /* reserve #obFind's width before the script mounts it (no layout shift) */
-  min-width: clamp(142px, 12.2vw, 240px);
+  min-width: clamp(196px, 14vw, 240px);
 }
 #obFindHost #obFind {
   position: relative !important;
@@ -59,10 +61,10 @@ body.stacked .ob-top-bar { display: none; }
   top: auto !important;
   opacity: 1 !important;
   transform: none !important;
-  width: clamp(142px, 12.2vw, 240px);
+  width: clamp(196px, 14vw, 240px);
 }
 #obFindHost #obFind .obf-f {
-  width: clamp(142px, 12.2vw, 240px);
+  width: clamp(196px, 14vw, 240px);
   height: 28px;
   background: rgba(18, 25, 38, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -107,7 +109,6 @@ body.stacked .ob-top-bar { display: none; }
 @media (max-width: 1380px) {
   .obc-pill { padding: 0 6px; font-size: 10.5px; gap: 4px; }
   .ob-market-pill { padding: 0 8px; font-size: 10.5px; }
-  body.rail-expanded #obFindHost #obFind:not(.open):not(:focus-within) .obf-f { width: 150px; }
 }
 .obc-pill:hover {
   color: #EEF3FA;
@@ -344,7 +345,8 @@ body.fx-paused .ob-motion-btn {
   -moz-osx-font-smoothing: grayscale;
 }
 #inspector.wide {
-  width: 420px;
+  /* the chart is 376px x --tx wide; 30px is the padding and border */
+  width: max(420px, calc(376px * var(--tx, 1) + 30px));
 }
 #inspector.on {
   opacity: 1;
@@ -693,41 +695,6 @@ body.rail-expanded .ob-side-rail .rail-live {
   flex: none;
   animation: obDotGlow 1.8s infinite ease-in-out;
 }
-.ob-side-rail .rail-theme-pill {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  width: 100%;
-  align-self: stretch;
-}
-body.rail-expanded .ob-side-rail .rail-theme-pill {
-  flex-direction: row;
-  align-self: stretch;
-  justify-content: space-around;
-}
-.ob-side-rail .rt-btn {
-  width: 100%;
-  height: 28px;
-  border-radius: 6px;
-  border: 0;
-  background: transparent;
-  color: #8C9CB2;
-  font-size: 13px;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-  transition: all 0.15s ease;
-}
-.ob-side-rail .rt-btn:hover { color: #EEF3FA; }
-.ob-side-rail .rt-btn.on {
-  background: rgba(255, 255, 255, 0.14);
-  color: #FFFFFF;
-}
 :root[data-theme=light] .ob-side-rail {
   background: rgba(248, 250, 252, 0.98);
   border-right-color: #DCE2EB;
@@ -763,22 +730,6 @@ body.rail-expanded .ob-side-rail .rail-theme-pill {
   color: #B45309;
   background: rgba(217, 138, 6, 0.1);
   border-color: rgba(217, 138, 6, 0.3);
-}
-:root[data-theme=light] .ob-side-rail .rail-theme-pill {
-  background: #EEF2F7;
-  border-color: #CBD5E1;
-}
-:root[data-theme=light] .ob-side-rail .rt-btn {
-  color: #475569;
-}
-:root[data-theme=light] .ob-side-rail .rt-btn:hover {
-  color: #0B1220;
-  background: rgba(15, 23, 42, 0.06);
-}
-:root[data-theme=light] .ob-side-rail .rt-btn.on,
-:root[data-theme=light] .ob-side-rail .rt-btn[data-theme-set="light"].on {
-  background: #0B1220;
-  color: #FFFFFF;
 }
 :root[data-theme=light] body:not(.rail-expanded) .ob-side-rail .rail-item[data-tip]:hover::after {
   background: #FFFFFF;
@@ -901,11 +852,6 @@ body.rail-expanded .ob-side-rail .rail-theme-pill {
 }
 body.rail-expanded .ob-top-bar {
   left: var(--rail-w, 190px) !important;
-}
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
 }
 
 /* ================= CLICK TO COPY & CMD+CLICK UPSTOX FEEDBACK ================= */

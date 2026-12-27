@@ -14,7 +14,7 @@ function tileMeasure(txt, font) { if (!TILE_MCTX) TILE_MCTX = document.createEle
    untraded levels above/below are filled by resting liquidity (pools + noise). Event tiles keep the day range. */
 function tileWindow(s, rows, pitch, headPx) {
   const dayRg = (s.dayH - s.dayL) || s.l * 0.01;
-  if (!s.L || s.event) return { hi: s.dayH, lo: s.dayL, ppr: dayRg / rows };
+  if (!obHasZone(s) || s.event) return { hi: s.dayH, lo: s.dayL, ppr: dayRg / rows };
   const bLo = Math.min(s.L.obLo, s.l), bHi = Math.max(s.L.obHi, s.l), bRg = Math.max(bHi - bLo, s.l * 1e-4);
   const topR = clamp(headPx / pitch + 0.6, 0, rows * 0.6);
   const botR = rows - 0.8;
@@ -37,7 +37,7 @@ function tileRowsReal(s, w, h, headPx, rows, pitch, bar, off) {
   const rowOf = p => clamp(Math.floor((hi - p) / rg * rows), 0, rows - 1);
   const ltpRow = rowOf(s.l);
   let obR0 = -1, obR1 = -1;
-  if (s.L) { obR0 = rowOf(s.L.obHi); obR1 = rowOf(s.L.obLo); }
+  if (obHasZone(s)) { obR0 = rowOf(s.L.obHi); obR1 = rowOf(s.L.obLo); }
   const vp = s.vp, R = [];
   const full = w - 2 - 4;
   for (let k = 0; k < rows; k++) {
@@ -291,7 +291,8 @@ function drawTileCanvas(T, ms, fast) {
   }
   drawPocLabel(T, D, ms);
   // delta meter (spine-facing edge)
-  const dmax = T.dmax || Math.abs(s.delta); const len = (w / 2 - 6) * clamp(Math.abs(s.delta) / dmax, 0.12, 1);
+  const dmax = T.dmax || Math.abs(s.delta) || 1;   // no flow yet (the first minutes): 0 of 1, never 0 / 0
+  const len = (w / 2 - 6) * clamp(Math.abs(s.delta) / dmax, 0.12, 1);
   const dy = side > 0 ? h - 4 : 1; ctx.fillStyle = 'rgba(255,255,255,.06)'; ctx.fillRect(4, dy, w - 8, 3);
   const g = ctx.createLinearGradient(w / 2, 0, w / 2 - side * len, 0); g.addColorStop(0, `rgba(${rgb},.5)`); g.addColorStop(1, `rgba(${rgb},1)`);
   ctx.fillStyle = g; if (side > 0) ctx.fillRect(w / 2 - len, dy, len, 3); else ctx.fillRect(w / 2, dy, len, 3);
@@ -327,7 +328,7 @@ function applyTicker(tk, f) {
   else { tk.style.transform = ''; tk.style.marginRight = ''; }
 }
 function tileSplitNote(s) {
-  if (!s.ag) return 'No buy/sell split yet (needs the live Upstox feed)';
+  if (!s.ag) return 'No buy/sell split yet (needs the live Zerodha feed)';
   let t = '';
   if (s.ag.since) { const d = new Date(s.ag.since + 5.5 * 3600e3); t = ` since ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} IST`; }
   return `Green / red = aggressive buy / sell volume (live feed${t}, ${s.ag.cov}% of the day's volume classified); grey = side unknown`;
@@ -335,7 +336,7 @@ function tileSplitNote(s) {
 function buildTile(M, T, parent, mode, defer) {
   const s = T.s, side = s.side; const pick = !!T.pick; const ev = !!s.event;
   const d = el('div', `tile ${T.key}${pick ? ' pk' : ''}${ev ? ' ev' : ''} ${side > 0 ? 'bu' : 'be'}`, parent);
-  d.dataset.k = s.s; if (!s._anchor) d.title = ev ? `${s.s} · Click to copy code · ⌘+Click to open Upstox` : `${s.s} · Bars = volume traded at each price today (5-min candles); brighter = 70% value area, POC = busiest price · ${tileSplitNote(s)} · Click to copy code · ⌘+Click to open Upstox`;
+  d.dataset.k = s.s; if (!s._anchor) d.title = ev ? `${s.s} · Click to copy code · ⌘+Click to open Kite` : `${s.s} · Bars = volume traded at each price today (5-min candles); brighter = 70% value area, POC = busiest price · ${tileSplitNote(s)} · Click to copy code · ⌘+Click to open Kite`;
   d.style.setProperty('--sc', ev ? '255,176,32' : SC[side]); d.style.setProperty('--hi', ev ? '255,176,32' : SCHI[side]);
   if (mode !== 'stack') css(d, { left: T.x, top: T.y, width: T.w, height: T.h });
   else css(d, { position: 'relative', width: '100%', height: T.h });
@@ -660,14 +661,14 @@ function drawChartCanvas(ctx, s, g, opt) {
     ctx.setLineDash([3, 3]); ctx.strokeStyle = `rgba(${rgb},.32)`; ctx.lineWidth = px; ctx.strokeRect(xa + px / 2, ya + px / 2, nowX - xa - px, Math.max(2, yb - ya) - px); ctx.setLineDash([]);
   }
   // opposing zone (explains T2), faint, in the projection
-  { const ya = y(Math.max(L.oppLo, L.oppHi)), yb = y(Math.min(L.oppLo, L.oppHi)); ctx.fillStyle = `rgba(${SC[-side]},.06)`; ctx.fillRect(nowX, ya, gutX - nowX, yb - ya); }
+  if (!s.noZone) { const ya = y(Math.max(L.oppLo, L.oppHi)), yb = y(Math.min(L.oppLo, L.oppHi)); ctx.fillStyle = `rgba(${SC[-side]},.06)`; ctx.fillRect(nowX, ya, gutX - nowX, yb - ya); }
   // fair-value gap left by the displacement, open until the retest fills it
   { const xa = sn(g.xl(C.kF >= 0 ? C.kF : C.kB + 1)), xb = sn(g.xl(C.kd) + pitch / 2), ya = sn(y(C.fvg[1])), yb = sn(y(C.fvg[0]));
     if (yb - ya >= 1) { ctx.fillStyle = 'rgba(111,163,255,.11)'; ctx.fillRect(xa, ya, xb - xa, yb - ya); ctx.setLineDash([1, 2]); ctx.strokeStyle = 'rgba(111,163,255,.6)'; ctx.lineWidth = px; ctx.strokeRect(xa + px / 2, ya + px / 2, xb - xa - px, yb - ya - px); ctx.setLineDash([]); } }
   // faint level guides across the candle area
   const guide = (p, col, dash) => { const Y = sn(y(p)) + px / 2; ctx.strokeStyle = col; ctx.setLineDash(dash); ctx.lineWidth = px; ctx.beginPath(); ctx.moveTo(x0, Y); ctx.lineTo(nowX, Y); ctx.stroke(); ctx.setLineDash([]); };
   if (C.hist) obHistory(ctx, s, g, K);
-  else { guide(L.T2, `rgba(${rgb},.16)`, [2, 4]); guide(L.T1, `rgba(${rgb},.11)`, [1, 4]); guide(L.SL, 'rgba(255,176,32,.16)', [4, 3]); }
+  else if (!s.noZone) { guide(L.T2, `rgba(${rgb},.16)`, [2, 4]); guide(L.T1, `rgba(${rgb},.11)`, [1, 4]); guide(L.SL, 'rgba(255,176,32,.16)', [4, 3]); }
   // VWAP (clipped to the price area so it never runs through the time axis)
   ctx.save(); ctx.beginPath(); ctx.rect(x0, g.yT, nowX - x0, g.yB - g.yT); ctx.clip();
   ctx.strokeStyle = 'rgba(111,163,255,.72)'; ctx.setLineDash([3, 2]); ctx.lineWidth = Math.max(px, 1); ctx.beginPath();
@@ -717,7 +718,7 @@ function drawChartCanvas(ctx, s, g, opt) {
 }
 function buildChart(parent, s, cw, ch, opt) {
   const L = s.L, side = s.side, rgb = SC[side], T = opt.T || 1, cs = opt.chip;
-  const box = el('div', 'chart', parent); css(box, { left: opt.x, top: opt.y, width: cw, height: ch });
+  const box = el('div', 'chart' + (s.noZone ? s.x && s.x.k ? ' nozone' : ' nocandles' : ''), parent); css(box, { left: opt.x, top: opt.y, width: cw, height: ch });
   if (candles5(s).hist) opt = Object.assign({}, opt, { gutW: 2 });   // levels are labelled where they were marked, not stacked at the end
   const g = chartGeom(s, cw, ch, opt), C = g.C, y = g.y;
   opt.legendW = Math.min(g.nowX - 8 - g.x0, (8 + `OI +00.0% · Δ ${lakh(s.delta)}`.length * 0.6 * 9.5 * T));
@@ -733,7 +734,8 @@ function buildChart(parent, s, cw, ch, opt) {
   else css(tg, side > 0 ? { left: tgX, top: obH + 2 } : { left: tgX, top: -7.5 * T - 2 });
   // resting liquidity (Bookmap) inside the block, anchored at the chip column
   // resting liquidity still sitting in the block (Bookmap lines), ending at NOW
-  const rr = rng(s.s, 'rest'), nRest = clamp(Math.floor(obH / 3.4), 2, 5), span = g.nowX - g.xl(C.kB + 2);
+  // (sample only: the live feed has no such orders, so none are drawn)
+  const rr = rng(s.s, 'rest'), nRest = M.live ? 0 : clamp(Math.floor(obH / 3.4), 2, 5), span = g.nowX - g.xl(C.kB + 2);
   for (let i = 0; i < nRest; i++) {
     const b = el('div', 'ov rl', box); const yy = obT + obH * (i + 0.5) / nRest;
     css(b, { top: Math.round(yy - 1), right: cw - g.nowX + 1, width: Math.round((0.3 + 0.6 * rr()) * span) });
@@ -741,7 +743,7 @@ function buildChart(parent, s, cw, ch, opt) {
   }
   // position tool (hero): reward box E -> T2, risk box E -> SL (amber)
   const pX = g.nowX + 3, pW = g.gutX - 3 - pX;
-  if (opt.pos && pW >= 12) {
+  if (opt.pos && !s.noZone && pW >= 12) {
     const rw = el('div', 'ov pos', box); const ya = y(Math.max(L.E, L.T2)), yb = y(Math.min(L.E, L.T2));
     css(rw, { left: pX, top: ya, width: pW, height: yb - ya, background: `rgba(${rgb},.15)`, borderColor: `rgba(${rgb},.6)` });
     const lfs = (opt.stack || S.stacked) ? 10 : Math.max(9, 9 / S.s), rtxt = L.rr.toFixed(1) + 'R';
@@ -782,6 +784,7 @@ function buildChart(parent, s, cw, ch, opt) {
   });
   // last price
   const lp = el('div', 'ov lp', box); css(lp, { left: g.nowX, top: y(s.l) }); lp.style.setProperty('--hot', SCHOT[side]);
+  if (s.noZone && !(s.x && s.x.k)) el('div', 'ovl nzmsg', box, obNoZoneText(s));
   // legend: build-up chip over OI / delta, in the empty left corner (top for BUY, bottom for SELL)
   if (opt.legend) {
     const lg = el('div', 'ovl lg2', box, opt.legend); const lx = g.x0 + 3;
@@ -802,11 +805,18 @@ function drawRail(ctx, s, w, h, g, ch0, ch1) {
   const pOf = yy => g.pmax - (yy - ch0 - g.yT) / (g.yB - g.yT) * (g.pmax - g.pmin);
   for (let k = 0; k < n; k++) {
     const yy = 6 + k * pitch + pitch / 2; const p = pOf(yy), pr = (g.pmax - g.pmin) / (g.yB - g.yT) * pitch * .5;
-    const inOB = p >= s.L.obLo - pr && p <= s.L.obHi + pr;
+    const inOB = obHasZone(s) && p >= s.L.obLo - pr && p <= s.L.obHi + pr;
     const a = inOB ? 1 : .38; const L = 0.35 + 0.65 * r();
-    const bid = (w - 2) * L * bias, ask = (w - 2) * L * (1 - bias);
+    let bid = (w - 2) * L * bias, ask = (w - 2) * L * (1 - bias);
+    if (M.live) {
+      // live: the volume really traded at this price, split where the feed knows the side (grey where not)
+      const vp = s.vp, v = vp ? obVolIn(vp, p - pr, p + pr) : 0, len = vp ? (w - 2) * clamp(v / vp.tot / (2 * pr / (vp.hi - vp.lo)) / VP_DMAX, 0, 1) : 0;
+      const q = s.ag && v > 0 ? obAggrIn(s.ag, p - pr, p + pr) : null, known = q ? q.b + q.s : 0, cov = known > 0 ? Math.min(1, known / v) : 0;
+      ctx.fillStyle = `rgba(${VOLC},${a * .7})`; ctx.fillRect(0, yy - 1.5, len, 3);
+      bid = known > 0 ? len * cov * q.b / known : 0; ask = known > 0 ? len * cov * q.s / known : 0;
+    }
     ctx.fillStyle = `rgba(25,229,140,${a})`; ctx.fillRect(0, yy - 1.5, bid, 3);
-    ctx.fillStyle = `rgba(255,59,92,${a})`; ctx.fillRect(w - ask, yy - 1.5, ask, 3);
+    ctx.fillStyle = `rgba(255,59,92,${a})`; ctx.fillRect(M.live ? bid : w - ask, yy - 1.5, ask, 3);
     if (inOB) { ctx.fillStyle = `rgba(${rgb},.18)`; ctx.fillRect(0, yy - pitch / 2, w, pitch); }
   }
 }
@@ -814,6 +824,7 @@ function drawRail(ctx, s, w, h, g, ch0, ch1) {
 function tkRange(a, b) { return inr(a) + '–' + inr(b); }
 const tkNP = t => t.replace(/([,.])/g, '<i class="np">$1</i>');
 function stripHTML(s, o) {
+  if (s.noZone) return `<span class="g"><span class="k">ZONE</span><span class="v">${obNoZoneText(s)}</span></span>`;
   const L = s.L, V = t => o.np ? tkNP(t) : t;
   const g = (cls, k, v) => `<span class="g ${cls}">${k ? `<span class="k">${k}</span>` : ''}<span class="v">${V(v)}</span></span>`;
   const parts = [g('en', o.ek || 'ZONE', tkRange(L.eLo, L.eHi)), g('sl', obLv('SL', s.side), inr(L.SL)), g('t1', obLv('T1', s.side), inr(L.T1)), g('t2', obLv('T2', s.side), inr(L.T2)), g('rr', 'R:R', '1:' + L.rr.toFixed(1))];
@@ -821,6 +832,7 @@ function stripHTML(s, o) {
   return parts.join(o.sep ? '<span class="sp">·</span>' : '');
 }
 function planHTML(s, o) {
+  if (s.noZone) return `<div class="pcell en"><div class="k">ZONE</div><div class="v">${obNoZoneText(s)}</div></div>`;
   const L = s.L, V = t => o.np ? tkNP(t) : t;
   const cell = (cls, k, v) => `<div class="pcell ${cls}"><div class="k">${k}</div><div class="v">${V(v)}</div></div>`;
   const K = [obLv('SL', s.side, !o.sk), 'ZONE', obLv('T1', s.side, !o.sk), obLv('T2', s.side, !o.sk)];
@@ -879,7 +891,7 @@ function buildTicket(M, TK, parent, mode) {
   const T = stack ? 1 : S.tx;
   const kk = (stack ? 1 : S.s) * S.dpr;
   const d = el('div', `ticket ${side > 0 ? 'buy' : 'sell'} p${TK.pick}${big ? ' hero' : compact ? ' compact' : ' std'}${slim ? ' slim' : ''}`, parent);
-  d.dataset.k = s.s; if (!s._anchor) d.title = `${s.s} · Click to copy code · ⌘+Click to open Upstox`;
+  d.dataset.k = s.s; if (!s._anchor) d.title = `${s.s} · Click to copy code · ⌘+Click to open Kite`;
   const demoPick = M.buyPicks[0] || M.sellPicks[0];
   if (!stack && demoPick && s.s === demoPick.s) d.setAttribute('data-hover-demo', '1');
   d.style.setProperty('--sc', rgb); d.style.setProperty('--hi', SCHI[side]); d.style.setProperty('--hot', SCHOT[side]);
@@ -924,7 +936,7 @@ function buildTicket(M, TK, parent, mode) {
   const ring = `<div class="cgrp"><div class="cring" style="width:${ringS}px;height:${ringS}px">${ringSVG(ringS, big ? 3 : 2.5, s.conv, rgb)}<div class="rv" style="font-size:${Math.min(ringS * 0.5, Math.max((big ? 12 : compact ? 9.5 : 10.5) * Math.min(T, 1.25), 9 * inv)).toFixed(2)}px">${s.conv}</div></div><div class="pips v">${s.pips.map(x => `<i class="${x ? 'on' : ''}"></i>`).join('')}</div></div>`;
   const pips = '';
   const surgeTag = s.surge ? `<span class="surge" style="font-size:${Math.max(8.5 * T, 9 * inv).toFixed(2)}px">▲ +10% SURGE</span>` : '';
-  const legend = surgeTag + `<span class="buc" style="font-size:${Math.max(8.5 * T, 9 * inv).toFixed(2)}px">${s.bu}</span><span class="oi" style="font-size:${Math.max(9.5 * T, 9.5 * inv).toFixed(2)}px">OI ${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}%<span class="dl"> · Δ ${lakh(s.delta)}</span></span>`;
+  const legend = surgeTag + `<span class="buc" style="font-size:${Math.max(8.5 * T, 9 * inv).toFixed(2)}px">${s.bu}</span><span class="oi" style="font-size:${Math.max(9.5 * T, 9.5 * inv).toFixed(2)}px">OI ${M.live && !s.oiReal ? '—' : `${sgnStr(s.oi)}${Math.abs(s.oi).toFixed(1)}%`}<span class="dl"> · Δ ${M.live ? (s.deltaReal ? `${sgnStr(s.delta)}₹${Math.abs(s.delta).toFixed(1)} Cr` : '—') : lakh(s.delta)}</span></span>`;
   let html = '';
   if (big) {
     html += `<div class="rowa">${mg}<div class="idc"><div class="tkr" style="font-size:26px">${s.s}</div><div class="nm" style="font-size:${Math.max(10 * T, 9.5 * inv).toFixed(2)}px"><span class="nmn">${s.n}</span><span class="nms"> · ${s.sec}</span></div></div></div>`;
@@ -961,7 +973,7 @@ function buildTicket(M, TK, parent, mode) {
     const a = L.SL, b = L.T2; const pos = p => (p - a) / (b - a) * 100;
     const seg = (p0, p1, bg, cls) => { const l = Math.min(pos(p0), pos(p1)), r = Math.max(pos(p0), pos(p1)); return `<i class="${cls || ''}" style="left:${l}%;width:${r - l}%;background:${bg}"></i>`; };
     const eNear = side > 0 ? L.eLo : L.eHi, eFar = side > 0 ? L.eHi : L.eLo;
-    bar.innerHTML = seg(L.SL, eNear, 'linear-gradient(90deg,rgba(255,176,32,.85),rgba(255,176,32,.55))', 'r0') + seg(L.eLo, L.eHi, 'rgba(255,255,255,.55)') + seg(eFar, L.T2, `linear-gradient(90deg,rgba(${rgb},.35),rgb(${rgb}))`, 'r1') +
+    if (!s.noZone) bar.innerHTML = seg(L.SL, eNear, 'linear-gradient(90deg,rgba(255,176,32,.85),rgba(255,176,32,.55))', 'r0') + seg(L.eLo, L.eHi, 'rgba(255,255,255,.55)') + seg(eFar, L.T2, `linear-gradient(90deg,rgba(${rgb},.35),rgb(${rgb}))`, 'r1') +
       `<i class="tk" style="left:calc(${pos(L.E)}% - 1px);width:2px;top:-3px;bottom:-3px;background:#fff;box-shadow:0 0 6px #fff"></i><i class="tk" style="left:${pos(L.T1)}%;width:1px;top:-2px;bottom:-2px;background:rgba(255,255,255,.85)"></i>`;
   }
   fitLevels(TK);
@@ -1013,7 +1025,7 @@ function fitTicket(TK) {
 }
 function buildAnomaly(M, TK, parent, mode) {
   const s = TK.s; const stack = mode === 'stack'; const a = el('div', 'anom', parent); a.dataset.k = s.s;
-  if (!s._anchor) a.title = `${s.s} · Click to copy code · ⌘+Click to open Upstox`;
+  if (!s._anchor) a.title = `${s.s} · Click to copy code · ⌘+Click to open Kite`;
   if (!stack) css(a, { left: TK.x, top: TK.y, width: TK.w, height: TK.h }); else css(a, { position: 'relative', width: '100%', height: 54 });
   a.innerHTML = `<div class="hz"><span>⊘</span></div><div class="anin"><div class="aid"><span class="tk">${s.s}</span><span class="sub">${s.n.toUpperCase()} · ${s.sec}</span></div>` +
     `<div class="apx"><span class="pc">${pctStr(s.c)}</span><span class="lt">₹${inr(s.l)}</span></div><span class="spk"></span>` +

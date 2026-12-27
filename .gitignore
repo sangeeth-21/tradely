@@ -16,5 +16,6 @@ scripts/*.plist
 
 data/backtest-cache/
 data/live-candles/
+data/radar-history/
 data/futures-oi/
 data/*.json

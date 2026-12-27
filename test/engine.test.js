@@ -1283,190 +1283,13 @@ test('POST /api/upstox/token verifies and saves 1-Year Analytics Token into isol
     assert.ok(fs.readFileSync(envPath, 'utf8').includes(`UPSTOX_ACCESS_TOKEN=${analyticsJwt}`));
 
     const settingsHtml = await (await origFetch(`${base}/app/settings`)).text();
-    assert.ok(settingsHtml.includes('id="upstoxTokenForm"'));
-    assert.ok(settingsHtml.includes('id="upstoxOAuthDetails"'));
+    assert.ok(!/upstox/i.test(settingsHtml), 'Settings offers Zerodha only');
   } finally {
     global.fetch = origFetch;
     if (server) await new Promise(resolve => server.close(resolve));
     if (svc?.store) svc.store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
-});
-
-test('settings.js resets token validation state cleanly after saving 1-Year Analytics Token without triggering red error', async () => {
-  const vm = require('node:vm');
-  const scriptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'client', 'settings', 'settings-controller.js'), 'utf8');
-
-  const elements = new Map();
-  const docListeners = new Map();
-  const makeClassList = () => {
-    const s = new Set();
-    return {
-      add: (...c) => c.forEach(x => s.add(x)),
-      remove: (...c) => c.forEach(x => s.delete(x)),
-      toggle: (c, f) => (f === undefined ? (s.has(c) ? (s.delete(c), false) : (s.add(c), true)) : (f ? s.add(c) : s.delete(c), f)),
-      contains: c => s.has(c),
-    };
-  };
-  const makeNode = (id, tag = 'div', extras = {}) => {
-    const attrs = new Map();
-    const listeners = new Map();
-    const node = {
-      id,
-      tagName: tag.toUpperCase(),
-      className: '',
-      classList: makeClassList(),
-      dataset: {},
-      textContent: '',
-      value: '',
-      type: tag === 'input' ? 'password' : '',
-      required: tag === 'input',
-      minLength: tag === 'input' ? 20 : -1,
-      hidden: false,
-      disabled: false,
-      focused: false,
-      interacted: false,
-      ...extras,
-      focus() {
-        this.focused = true;
-      },
-      setAttribute(k, v) {
-        attrs.set(k, String(v));
-      },
-      getAttribute(k) {
-        return attrs.has(k) ? attrs.get(k) : null;
-      },
-      hasAttribute(k) {
-        return attrs.has(k);
-      },
-      removeAttribute(k) {
-        attrs.delete(k);
-      },
-      matches(sel) {
-        if (sel === 'input, select, textarea') return tag === 'input' || tag === 'select' || tag === 'textarea';
-        if (sel === ':user-invalid') return Boolean(this.interacted && !this.validity.valid);
-        return false;
-      },
-      addEventListener(type, fn) {
-        if (!listeners.has(type)) listeners.set(type, []);
-        listeners.get(type).push(fn);
-      },
-      async dispatchEvent(ev) {
-        ev.target = ev.target || this;
-        ev.preventDefault = ev.preventDefault || (() => {});
-        for (const fn of listeners.get(ev.type) || []) await fn(ev);
-      },
-      closest() {
-        return null;
-      },
-      querySelectorAll: () => [],
-      querySelector(sel) {
-        if (sel === ':invalid' && !this.validity.valid) return this;
-        if (sel === ':invalid' && id === 'upstoxTokenForm') {
-          const inp = elements.get('upstoxAnalyticsToken');
-          return inp && !inp.validity.valid ? inp : null;
-        }
-        return null;
-      },
-      checkValidity() {
-        if (id === 'upstoxTokenForm') return elements.get('upstoxAnalyticsToken').checkValidity();
-        return this.validity.valid;
-      },
-      get validity() {
-        if (tag !== 'input') return { valid: true };
-        const val = String(this.value || '');
-        const valid = (!this.required || val.length > 0) && (val.length === 0 || val.length >= (this.minLength || 0));
-        return { valid };
-      },
-    };
-    if (id) elements.set(id, node);
-    return node;
-  };
-
-  const section = makeNode('upstoxSection', 'section');
-  const badge = makeNode('upstoxStatusBadge', 'span');
-  const meta = makeNode('upstoxTokenMeta', 'p');
-  const tokenInput = makeNode('upstoxAnalyticsToken', 'input', { minLength: 20, required: true });
-  tokenInput.dataset.error = 'upstoxTokenError';
-  tokenInput.setAttribute('aria-describedby', 'upstoxTokenHelp');
-  const toggleBtn = makeNode('toggleAnalyticsBtn', 'button');
-  const reqStar = makeNode('analyticsReqStar', 'span');
-  const tokenError = makeNode('upstoxTokenError', 'div');
-  const tokenStatus = makeNode('upstoxTokenStatusMsg', 'div');
-  const saveBtn = makeNode('upstoxSaveTokenBtn', 'button');
-  const disBtn = makeNode('upstoxDisconnectBtn', 'button');
-  const tokenForm = makeNode('upstoxTokenForm', 'form');
-  tokenForm.reset = () => {
-    tokenInput.value = '';
-    tokenInput.interacted = false;
-  };
-  makeNode('upstoxRedirectCode', 'code');
-  makeNode('oauthKeysSummaryPill', 'span');
-  makeNode('upstoxConnectBtn', 'button');
-
-  let statePayload = { upstox: { configured: true, connected: false, hasToken: false, tokenType: 'none' }, config: {} };
-  const fetchCalls = [];
-  const ctx = vm.createContext({
-    document: {
-      body: { append() {} },
-      createElement: t => makeNode('', t),
-      getElementById: id => elements.get(id) || null,
-      querySelectorAll: sel => (sel === 'input, select, textarea' ? [tokenInput] : []),
-      addEventListener: (type, fn) => {
-        if (!docListeners.has(type)) docListeners.set(type, []);
-        docListeners.get(type).push(fn);
-      },
-    },
-    CSS: { supports: () => true },
-    WeakMap, WeakSet, Map, Set, URL, Date, JSON, Number, String, Boolean, Math, Array, Object,
-    navigator: {},
-    window: {},
-    setTimeout,
-    clearTimeout,
-    fetch: async (url, init) => {
-      fetchCalls.push({ url, init });
-      if (url === '/api/state') return { ok: true, json: async () => statePayload };
-      if (url === '/api/upstox/token') {
-        statePayload = {
-          upstox: { configured: true, connected: true, hasToken: true, tokenType: 'analytics', expiresInDays: 365 },
-          config: {},
-        };
-        return { ok: true, json: async () => ({ ok: true, status: statePayload.upstox }) };
-      }
-      return { ok: true, json: async () => ({}) };
-    },
-  });
-  vm.runInContext(scriptSrc, ctx);
-  await new Promise(r => setImmediate(r));
-
-  // Toggle Show -> paste valid 1-Year Analytics Token -> submit
-  await toggleBtn.dispatchEvent({ type: 'click' });
-  assert.equal(tokenInput.type, 'text');
-  tokenInput.value = 'valid-analytics-token-over-20-characters-long';
-  tokenInput.interacted = true;
-  await tokenForm.dispatchEvent({ type: 'submit' });
-  await new Promise(r => setImmediate(r));
-
-  assert.equal(tokenInput.value, '');
-  assert.equal(tokenInput.required, false);
-  assert.equal(reqStar.hidden, true);
-  assert.equal(tokenInput.type, 'password');
-  assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
-  assert.equal(tokenInput.getAttribute('aria-invalid'), 'false');
-  assert.equal(tokenInput.getAttribute('aria-describedby'), 'upstoxTokenHelp');
-  assert.equal(tokenInput.matches(':user-invalid'), false);
-  assert.ok(tokenStatus.className.includes('ok'));
-
-  // Clicking Save 1-Year Token again while input is empty must trigger validation cleanly
-  const beforeEmptyCalls = fetchCalls.length;
-  await tokenForm.dispatchEvent({ type: 'submit' });
-  assert.equal(fetchCalls.length, beforeEmptyCalls);
-  assert.equal(tokenInput.required, true);
-  assert.equal(tokenInput.getAttribute('aria-invalid'), 'true');
-  assert.equal(tokenInput.getAttribute('aria-describedby'), 'upstoxTokenHelp upstoxTokenError');
-  assert.equal(tokenInput.focused, true);
-
-  assert.ok(badge && meta && tokenError && saveBtn && disBtn && section);
 });
 
 test('orderblock.html skips redundant rerenders, defers non-selected OHLC arrays, uses compositor inspector transforms, and pauses idle FX cleanly', () => {
@@ -1722,7 +1545,7 @@ test('modular architecture, fonts bundle, external CSS/JS bundles, and dark-mode
   assert.ok(getOrderBlockLightCss().length > 5_000);
   assert.ok(getOrderBlockJsBundle().length > 100_000);
 
-  // 4) Dark mode preserves native CanvasRenderingContext2D descriptors; light mode hooks and unhooks cleanly
+  // 4) The canvas colour remapping is on, whatever the computer or an old cookie says
   const [themeScript] = getOrderBlockTestScripts();
   const nativeSetter = function (v) { this._fill = v; };
   const nativeGetter = function () { return this._fill; };
@@ -1754,17 +1577,15 @@ test('modular architecture, fonts bundle, external CSS/JS bundles, and dark-mode
   proto.createLinearGradient = function () { return {}; };
   proto.createRadialGradient = function () { return {}; };
 
-  let msgHandler = null;
+  const attrs = new Map();
   const ctx = vm.createContext({
     location: { origin: 'http://localhost:4600' },
     document: {
       cookie: 'ob_theme=dark',
-      documentElement: { setAttribute() {}, getAttribute: () => 'dark' },
+      documentElement: { setAttribute: (k, v) => attrs.set(k, v), getAttribute: k => attrs.get(k) || null },
     },
     matchMedia: () => ({ matches: true, addEventListener() {} }),
-    addEventListener(type, fn) { if (type === 'message') msgHandler = fn; },
-    dispatchEvent() {},
-    Event: function (t) { this.type = t; },
+    addEventListener() {},
     CanvasRenderingContext2D: { prototype: proto },
     CanvasGradient: { prototype: { addColorStop() {} } },
     Map, Math, Object, Array, String, Number, RegExp, parseInt,
@@ -1773,188 +1594,32 @@ test('modular architecture, fonts bundle, external CSS/JS bundles, and dark-mode
   ctx.window.parent = ctx;
   vm.runInContext(themeScript, ctx);
 
-  // In dark mode, native setter must remain untouched (zero interceptor overhead)
-  assert.equal(Object.getOwnPropertyDescriptor(proto, 'fillStyle').set, nativeSetter);
-
-  // Switching to light mode installs the color-remapping setter
-  msgHandler({ origin: 'http://localhost:4600', data: { t: 'ob-theme', theme: 'light' } });
+  assert.equal(attrs.get('data-theme'), 'light');
   assert.notEqual(Object.getOwnPropertyDescriptor(proto, 'fillStyle').set, nativeSetter);
-
-  // Switching back to dark mode restores the native setter
-  msgHandler({ origin: 'http://localhost:4600', data: { t: 'ob-theme', theme: 'dark' } });
-  assert.equal(Object.getOwnPropertyDescriptor(proto, 'fillStyle').set, nativeSetter);
 });
 
-test('theme defaults to browser preference with no initial cookie and writes ob_theme cookie only on modification', () => {
-  const vm = require('node:vm');
-  const { getOrderBlockCssBundle, getOrderBlockLightCss, getOrderBlockTestScripts } = require('../src/client/orderblock');
-  const navRailSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'public', 'nav-rail.js'), 'utf8');
-  const [themeScript] = getOrderBlockTestScripts();
+test('the site is light only: no switch, no saved choice, no browser preference', () => {
+  const { getOrderBlockCssBundle, getOrderBlockLightCss, getOrderBlockJsBundle } = require('../src/client/orderblock');
+  const { PAGES, renderPage } = require('../src/server/pages');
+  const pub = name => fs.readFileSync(path.join(__dirname, '..', 'src', 'server', 'public', name), 'utf8');
+  const pages = [...PAGES.map(renderPage), pub('orderblock.html'), pub('settings.html')];
+  for (const html of pages) {
+    assert.match(html, /<html[^>]* data-theme="light"/);
+    assert.match(html, /<meta name="color-scheme" content="light">/);
+  }
+  for (const src of [...pages, pub('nav-rail.js'), getOrderBlockJsBundle()]) {
+    assert.doesNotMatch(src, /ob_theme|prefers-color-scheme|data-theme-set|rt-btn/);
+  }
 
-  // 1) CSS checks: Top Bar, Side Rail, Inspector + ichart have Light Mode styling without blocking !important overrides
-  const darkCss = getOrderBlockCssBundle();
+  const css = getOrderBlockCssBundle();
   const lightCss = getOrderBlockLightCss();
-  assert.ok(darkCss.includes(':root[data-theme=light] .ob-side-rail .rt-btn.on'));
-  assert.ok(darkCss.includes(':root[data-theme=light] .obc-pills'));
-  assert.ok(darkCss.includes(':root[data-theme=light] .obc-group select'));
-  assert.ok(darkCss.includes(':root[data-theme=light] #obFindHost #obFind .obf-f'));
-  assert.ok(darkCss.includes(':root[data-theme=light] .ob-live-status'));
-  assert.ok(!/^\s*#inspector\s*\{[^}]*background:\s*rgba\(10,\s*16,\s*26[^;]*!important/m.test(darkCss));
+  assert.ok(css.includes(':root[data-theme=light] .obc-pills'));
+  assert.ok(css.includes(':root[data-theme=light] .obc-group select'));
+  assert.ok(css.includes(':root[data-theme=light] #obFindHost #obFind .obf-f'));
+  assert.ok(!/^\s*#inspector\s*\{[^}]*background:\s*rgba\(10,\s*16,\s*26[^;]*!important/m.test(css));
   assert.ok(lightCss.includes(':root[data-theme=light] #inspector .ichart'));
   assert.ok(lightCss.includes(':root[data-theme=light] #inspector .h .t'));
   assert.ok(lightCss.includes(':root[data-theme=light] #inspector .row.px .lp'));
-
-  // 2) OrderBlock theme module: browser Light preference -> initializes light with NO cookie written
-  const makeCookieJar = () => {
-    const store = new Map();
-    return {
-      store,
-      get() {
-        return [...store.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
-      },
-      set(raw) {
-        const str = String(raw || '');
-        const [pair, ...attrs] = str.split(';').map(s => s.trim());
-        const eq = pair.indexOf('=');
-        if (eq < 0) return;
-        const k = pair.slice(0, eq).trim();
-        const v = pair.slice(eq + 1).trim();
-        const maxAgeZero = attrs.some(a => /^max-age=0$/i.test(a));
-        if (maxAgeZero || !v) store.delete(k);
-        else store.set(k, v);
-      },
-    };
-  };
-
-  let sysIsLight = true;
-  const mqListeners = [];
-  const jar1 = makeCookieJar();
-  const meta1 = { content: 'light dark' };
-  const attrs1 = new Map();
-  const ctx1 = vm.createContext({
-    location: { origin: 'http://localhost:4600' },
-    document: {
-      get cookie() { return jar1.get(); },
-      set cookie(v) { jar1.set(v); },
-      documentElement: {
-        style: {},
-        setAttribute: (k, v) => attrs1.set(k, v),
-        getAttribute: k => attrs1.get(k) || null,
-      },
-      querySelector: sel => (sel === 'meta[name="color-scheme"]' ? meta1 : null),
-      querySelectorAll: () => [],
-    },
-    matchMedia: q => ({
-      get matches() { return q.includes('light') ? sysIsLight : !sysIsLight; },
-      addEventListener: (_t, fn) => mqListeners.push(fn),
-    }),
-    addEventListener() {},
-    dispatchEvent() {},
-    Event: function (t) { this.type = t; },
-    CanvasRenderingContext2D: { prototype: {} },
-    CanvasGradient: { prototype: { addColorStop() {} } },
-    Map, Math, Object, Array, String, Number, RegExp, parseInt,
-  });
-  ctx1.window = ctx1;
-  ctx1.window.parent = ctx1;
-  vm.runInContext(themeScript, ctx1);
-
-  assert.equal(attrs1.get('data-theme'), 'light');
-  assert.equal(jar1.store.has('ob_theme'), false, 'initial load must not write ob_theme cookie');
-  assert.equal(meta1.content, 'light dark');
-
-  // OS switches to dark while no cookie override is present -> follows browser automatically
-  sysIsLight = false;
-  mqListeners.forEach(fn => fn());
-  assert.equal(attrs1.get('data-theme'), 'dark');
-  assert.equal(jar1.store.has('ob_theme'), false);
-
-  // 3) NavRail module: follows browser light default, cookies only on modification, clears when reverted
-  let railLight = true;
-  const jar2 = makeCookieJar();
-  const meta2 = { content: 'light dark' };
-  const attrs2 = new Map();
-  const railBtns = [
-    {
-      dataset: { themeSet: 'light' },
-      classes: new Set(),
-      attrs: new Map(),
-      listeners: new Map(),
-      getAttribute: k => (k === 'data-theme-set' ? 'light' : null),
-      setAttribute(k, v) { this.attrs.set(k, v); },
-      classList: { toggle(c, f) { if (f) railBtns[0].classes.add(c); else railBtns[0].classes.delete(c); } },
-      addEventListener(t, fn) { this.listeners.set(t, fn); },
-    },
-    {
-      dataset: { themeSet: 'dark' },
-      classes: new Set(),
-      attrs: new Map(),
-      listeners: new Map(),
-      getAttribute: k => (k === 'data-theme-set' ? 'dark' : null),
-      setAttribute(k, v) { this.attrs.set(k, v); },
-      classList: { toggle(c, f) { if (f) railBtns[1].classes.add(c); else railBtns[1].classes.delete(c); } },
-      addEventListener(t, fn) { this.listeners.set(t, fn); },
-    },
-  ];
-  const makeAside = () => ({
-    className: '',
-    id: '',
-    offsetWidth: 54,
-    setAttribute() {},
-    querySelectorAll: sel => (sel === '.rt-btn' ? railBtns : []),
-  });
-  let asideEl = null;
-  const ctx2 = vm.createContext({
-    location: { pathname: '/app/settings' },
-    document: {
-      readyState: 'complete',
-      get cookie() { return jar2.get(); },
-      set cookie(v) { jar2.set(v); },
-      documentElement: {
-        style: { setProperty() {} },
-        setAttribute: (k, v) => attrs2.set(k, v),
-        getAttribute: k => attrs2.get(k) || null,
-      },
-      body: {
-        firstChild: null,
-        classList: { contains: c => c === 'has-ob-rail', toggle() { return false; } },
-        insertBefore(el) { asideEl = el; },
-      },
-      createElement: () => makeAside(),
-      getElementById: () => null,
-      querySelector: sel => (sel === 'meta[name="color-scheme"]' ? meta2 : null),
-      querySelectorAll: sel => (sel === '#obSideRail .rt-btn' ? railBtns : []),
-      addEventListener() {},
-    },
-    localStorage: { removeItem() {} },
-    matchMedia: q => ({
-      matches: q.includes('light') ? railLight : !railLight,
-      addEventListener() {},
-    }),
-    requestAnimationFrame() {},
-  });
-  ctx2.window = ctx2;
-  vm.runInContext(navRailSrc, ctx2);
-
-  assert.ok(asideEl);
-  assert.equal(attrs2.get('data-theme'), 'light', 'Settings defaults to browser light preference');
-  assert.equal(jar2.store.has('ob_theme'), false, 'no cookie written before modification');
-
-  // Click Light (already matches browser) -> still no cookie
-  railBtns[0].listeners.get('click')();
-  assert.equal(jar2.store.has('ob_theme'), false);
-
-  // Click Dark (modified from browser Light default) -> writes ob_theme=dark cookie
-  railBtns[1].listeners.get('click')();
-  assert.equal(attrs2.get('data-theme'), 'dark');
-  assert.equal(jar2.store.get('ob_theme'), 'dark');
-  assert.equal(meta2.content, 'dark');
-
-  // Click back to Light (matches browser default again) -> removes override cookie
-  railBtns[0].listeners.get('click')();
-  assert.equal(attrs2.get('data-theme'), 'light');
-  assert.equal(jar2.store.has('ob_theme'), false);
-  assert.equal(meta2.content, 'light dark');
 });
 
 test('NSE market status countdown and Settings Play/Pause FX controls work accurately', async () => {

@@ -1,62 +1,11 @@
-/* OrderBlock · light theme. The terminal follows the app's sun / moon toggle: the parent page posts
-   {t:'ob-theme'} on every change. Dark until the member picks a theme; "System" follows the device. The dark
-   design draws on canvases with dark-theme colours; in light mode those colours are remapped as they
-   are set (fill / stroke / shadow / gradient stops), and additive glow blending becomes multiply. */
+/* OrderBlock · light theme, the only one. The terminal is drawn on canvases with a dark design's colours;
+   they are remapped as they are set (fill / stroke / shadow / gradient stops), and additive glow
+   blending becomes multiply. */
 (function () {
   'use strict';
-  var root = document.documentElement, TH = { light: false };
   var C2D = window.CanvasRenderingContext2D, GRAD = window.CanvasGradient;
   var hooked = false, origDesc = {}, origMethods = {}, origAddStop = null;
-  var mqDark = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-  var mqLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
-  function systemTheme() {
-    if (mqLight && mqLight.matches) return 'light';
-    if (mqDark && mqDark.matches) return 'dark';
-    return 'dark';
-  }
-  function explicitCookie() {
-    var m = /(?:^|;\s*)ob_theme=(light|dark)(?:;|$)/.exec(document.cookie);
-    return m ? m[1] : null;
-  }
-  function chosen() {
-    try { if (window.parent !== window) { var p = window.parent.document.documentElement.getAttribute('data-theme'); return p === 'light' || p === 'dark' ? p : 'system'; } } catch (e) { }
-    return explicitCookie() || 'system';
-  }
-  function resolve() { var c = chosen(); return c !== 'system' ? c : systemTheme(); }
-  function syncMetaAndBtns(theme) {
-    var meta = document.querySelector && document.querySelector('meta[name="color-scheme"]');
-    if (meta) meta.content = explicitCookie() || 'light dark';
-    if (document.querySelectorAll) {
-      var btns = document.querySelectorAll('#obSideRail .rt-btn');
-      for (var i = 0; i < btns.length; i++) {
-        var isOn = btns[i].getAttribute('data-theme-set') === theme;
-        btns[i].classList.toggle('on', isOn);
-        btns[i].setAttribute('aria-pressed', isOn ? 'true' : 'false');
-      }
-    }
-  }
-  function set(t, redraw) {
-    var light = t === 'light';
-    var themeName = light ? 'light' : 'dark';
-    root.setAttribute('data-theme', themeName);
-    if (root.style) root.style.colorScheme = themeName;
-    syncMetaAndBtns(themeName);
-    syncCanvasHooks(light);
-    if (light === TH.light) return;
-    TH.light = light;
-    // the terminal repaints on resize (its own debounced handler): the new colours apply on that pass
-    if (redraw) window.dispatchEvent(new Event('resize'));
-  }
-  set(resolve(), false);
-  window.addEventListener('message', function (e) {
-    if (e.origin === location.origin && e.data && e.data.t === 'ob-theme' && (e.data.theme === 'light' || e.data.theme === 'dark')) set(e.data.theme, true);
-  });
-  var sys = function () { if (chosen() === 'system') set(resolve(), true); };
-  [mqDark, mqLight].forEach(function (mq) {
-    if (!mq) return;
-    if (mq.addEventListener) mq.addEventListener('change', sys);
-    else if (mq.addListener) mq.addListener(sys);
-  });
+  document.documentElement.setAttribute('data-theme', 'light');
 
   /* ---- dark design colour -> light colour. [r, g, b, alpha factor] ---- */
   var LT = {
@@ -187,7 +136,7 @@
     if (p) r = out(p[0] + p[1] + p[2] === 0 ? [15, 23, 42] : lightOf(p[0], p[1], p[2]), p[3] * 0.4);
     if (SHADE.size > 2048) SHADE.clear(); SHADE.set(v, r); return r;
   }
-  function syncCanvasHooks(light) {
+  function syncCanvasHooks() {
     if (!C2D || !GRAD) return;
     var P = C2D.prototype;
     if (!origAddStop) {
@@ -199,14 +148,14 @@
         origMethods[name] = P[name];
       });
     }
-    if (light && !hooked) {
+    if (!hooked) {
       hooked = true;
       var GCO = origDesc.globalCompositeOperation, addStop = origAddStop;
       var additive = function (ctx) { return !!(GCO && GCO.get) && GCO.get.call(ctx) === 'multiply'; };
       var style = function (v, ctx) { if (typeof v === 'string') return paint(v, additive(ctx)); if (v && v.__stops) settle(v, additive(ctx)); return v; };
       var hook = function (name, fn) {
         var d = origDesc[name]; if (!d || !d.set) return;
-        Object.defineProperty(P, name, { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { d.set.call(this, TH.light ? fn(v, this) : v); } });
+        Object.defineProperty(P, name, { configurable: true, enumerable: d.enumerable, get: d.get, set: function (v) { d.set.call(this, fn(v, this)); } });
       };
       hook('fillStyle', style); hook('strokeStyle', style); hook('shadowColor', shade);
       hook('globalCompositeOperation', function (v) { return v === 'lighter' ? 'multiply' : v; });
@@ -214,24 +163,15 @@
         var make = origMethods[name]; if (!make) return;
         P[name] = function () {
           var g = make.apply(this, arguments);
-          if (TH.light) { g.__stops = []; g.__radial = name === 'createRadialGradient'; }
+          g.__stops = []; g.__radial = name === 'createRadialGradient';
           return g;
         };
       });
       GRAD.prototype.addColorStop = function (o, c) {
         if (this.__stops) { this.__stops.push([o, c]); return; }
-        return addStop.call(this, o, TH.light ? paint(c, false) : c);
+        return addStop.call(this, o, paint(c, false));
       };
-    } else if (!light && hooked) {
-      hooked = false;
-      Object.keys(origDesc).forEach(function (name) {
-        if (origDesc[name]) Object.defineProperty(P, name, origDesc[name]);
-      });
-      Object.keys(origMethods).forEach(function (name) {
-        if (origMethods[name]) P[name] = origMethods[name];
-      });
-      if (origAddStop) GRAD.prototype.addColorStop = origAddStop;
     }
   }
-  syncCanvasHooks(TH.light);
+  syncCanvasHooks();
 })();

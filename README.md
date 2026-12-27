@@ -1,4 +1,4 @@
-# Tredye Flow Alerts — Order Block & Order-Flow Terminal
+# Tradely — Order Block & Order-Flow Terminal
 
 A free, open-source ([MIT](LICENSE)) local alternative to [order-block.com/app/orderblock](https://order-block.com/app/orderblock) — a self-hosted Node.js service and real-time **Order Block Terminal** (`http://localhost:4600`) that monitors **218 NSE F&O stocks** during NSE market hours (`09:15–15:30 IST`), blends **Tredye Order Flow** (`cvd`, `poc`, `buildup`, 3m profiles) with **Upstox live quotes, depth, intraday candles & WebSocket V3 ticks**, and detects actionable **Order Blocks (`₹bot–top`)**.
 
@@ -10,18 +10,14 @@ A free, open-source ([MIT](LICENSE)) local alternative to [order-block.com/app/o
 
 ![Order Block Terminal Walkthrough](docs/demo.gif)
 
-_Captured live from the running dashboard: overview, hover inspector (bull and bear), Setup Score sort, Bullish and Bearish views, light mode, and the Edge report's rule charts. Regenerate with `npm run preview`._
+_Captured live from the running dashboard: overview, hover inspector (bull and bear), Setup Score sort, Bullish and Bearish views, and light mode. Regenerate with `npm run preview`._
 
 <details>
-<summary>Static screenshots (Dark Mode Inspector, Light Mode, Edge rule charts)</summary>
+<summary>Static screenshots (Dark Mode Inspector, Light Mode)</summary>
 
 | Dark Mode (Hover Inspector &amp; OB Zone) | Light Mode |
 | :---: | :---: |
 | ![Order Block Terminal Dark Mode](docs/preview-dark.jpg) | ![Order Block Terminal Light Mode](docs/preview-light.jpg) |
-
-**Order-block rules over time** (`/edge`): each rule's weekly win rate, trades that met it vs. trades that broke it.
-
-![Order-block rules over time on the Edge report](docs/preview-edge.jpg)
 
 </details>
 
@@ -29,13 +25,16 @@ _Captured live from the running dashboard: overview, hover inspector (bull and b
 
 ## Features
 
-- **Try Immediately Offline (`npm run demo`):** Built-in NSE sample dataset (`data/sample-fixture.js`) so anyone can explore the terminal without Upstox or Tredye credentials.
+- **Try Immediately Offline (`npm run demo`):** Built-in NSE sample dataset (`data/sample-fixture.js`) so anyone can explore the terminal without a Zerodha account.
+- **Home dashboard (`/`):** Market depth, top 3 bullish and bearish setups with their candles and zones, sector flow and market lean, all from the same snapshot as the terminal.
+- **Radar pages (Board, MCX, Charts, X-Ray, Paper):** every F&O stock, NIFTY, BANKNIFTY and 20 MCX futures scored each minute, with charts, an options helper, paper trading and alerts. Ported from [BlockRadar](https://github.com/fkh786/BlockRadar) (MIT, `src/radar/LICENSE-BlockRadar.txt`) onto the same Zerodha connection.
+- **Learning, Community and Feedback pages:** Saved setups and feedback stay in the local SQLite database; nothing is sent anywhere.
 - **5-Stage Order-Flow Funnel (`/app/orderblock`):** Ranks 218 NSE F&O stocks across 5 confluence signals (`VWAP`, `POC`, `Buy%`, `CVD`, `Book Imbalance`), sector filters, side filters (`All`, `Bullish`, `Bearish`), and 3 ranking modes.
-- **Volume-at-Price Tiles:** Each top-20 contender's tile is a real volume profile built from its 5-minute Upstox candles (POC, 70% value area, VWAP, Order Block zone), with an aggressive **buy / sell split** per price from the live WebSocket feed. See [Reading the Order Block Tiles](#reading-the-order-block-tiles).
+- **Volume-at-Price Tiles:** Each top-20 contender's tile is a real volume profile built from its 5-minute candles (POC, 70% value area, VWAP, Order Block zone), with an aggressive **buy / sell split** per price from the live WebSocket feed. See [Reading the Order Block Tiles](#reading-the-order-block-tiles).
 - **Automated Order Block Detection:** Identifies unmitigated Bullish/Bearish Order Blocks on intraday candles with invalidation and proximity scoring (`IN_ZONE`, `RETESTED_HELD`, `UNTESTED`).
-- **Live Upstox Integration:** Supports both **1-Year Analytics Tokens** and **Daily OAuth Login**, plus WebSocket V3 real-time ticks and 5-level market depth.
+- **Zerodha is the only data source:** log in once from Settings; quotes, 5-level depth, candles and futures OI come from Zerodha's Kite MCP server. Orders are never placed.
 - **Local SQLite Persistence:** Stores alerts and terminal rule settings locally via Node's built-in `node:sqlite` (`data/tredye-alerts.db`).
-- **Dark & Light Themes:** Defaults to your OS/browser preference with a sidebar theme toggle (`src/server/public/nav-rail.js`).
+- **Light theme:** The whole site is light only, whatever the computer is set to.
 
 ---
 
@@ -67,10 +66,12 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection — 114 tests) |
-| `npm run backtest:ob` | Backtest order-block retests on Upstox 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
-| `npm run backtest:trend` | Rebuild the week-by-week rule charts on `/edge` (`data/ob-rule-trend.json`); the server also does this after each close |
-| `npm run preview` | Re-capture the README preview from the running dashboard (`docs/demo.gif`, `preview-dark.jpg`, `preview-light.jpg`, `preview-edge.jpg`). Needs the service up, `ffmpeg`, and a Chromium (`CHROME_PATH`, Playwright's cached Chromium, or Google Chrome); about 2 minutes. `--url`, `--out`, `--keep` (keep the raw PNG slides) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and paper broker, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages and request pacing — 162 tests) |
+| `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
+| `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
+| `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
+| `npm run backtest:trend` | Write each order-block rule's week-by-week results to `data/ob-rule-trend.json` |
+| `npm run preview` | Re-capture the README preview from the running dashboard (`docs/demo.gif`, `preview-dark.jpg`, `preview-light.jpg`). Needs the service up, `ffmpeg`, and a Chromium (`CHROME_PATH`, Playwright's cached Chromium, or Google Chrome); about 2 minutes. `--url`, `--out`, `--keep` (keep the raw PNG slides) |
 | `npm run next:dev` | Run the standalone Next.js App Router UI shell (`src/app/`) on port `3000` |
 | `npm run build` | Build the Next.js App Router frontend (`next build`) |
 
@@ -80,46 +81,53 @@ Then open **http://localhost:4600** in your browser.
 
 ## Pages & Navigation
 
-- **`/` or `/app/orderblock` — Order Block Terminal:** Live 218-stock flow funnel, sector & side filters (`All`, `Bullish`, `Bearish`), 3 sort modes, 15m/5m candlestick & Order Block cards, hover inspector, and dark/light theme toggle.
-- **`/app/edge` — Edge Report:** What price did after every live alert — 5/15/30/60-min and close returns, MFE/MAE, and whether T1 or the stop traded first — grouped by confluence, OB status, strength, time of day, type and sector. At the top, **order-block rules over time**: one chart per live rule (see below).
-- **`/app/settings` (or `/settings`) — Settings:** Accessible from the bottom **⚙ Settings** icon in the left sidebar. Configure **Upstox API** credentials (1-Year Analytics Token or OAuth login), **Zerodha Kite MCP**, **Display & Ambient FX**, and **Terminal Rules** (poll interval, Top-N, min confluence signals, OB proximity %, confirm polls, min price, watchlist, and ignore list). The connection badges refresh every 15 s, and the Upstox badge reads **Live feed down** with the reason (e.g. `Upstox refused the live feed (HTTP 403)`) when the token works but the WebSocket does not. **Apply Provider** only switches to a broker that is connected, and a refused save says why.
+- **`/` — Home:** Market depth, top setups, sectors, market lean and shortcuts.
+- **`/app/orderblock` — Order Block Terminal:** A top bar with the session state over the framed terminal (`/app/orderblock/terminal`), and a countdown card from 09:00 until the first rankings at 09:16. Live F&O flow funnel, sector & side filters (`All`, `Bullish`, `Bearish`), 3 sort modes, candlestick & Order Block cards, hover inspector.
+- **`/app/board` — Board:** stocks with a clear direction, strongest first, with zone, support, resistance and tags. "Flow agrees" means the Order Block terminal reads the same side.
+- **`/app/mcx` — MCX:** near-month commodity futures; each rolls to the next month 3 days before expiry.
+- **`/app/charts?s=RELIANCE` — Charts:** 5-minute, 15-minute and 1-hour candles with order blocks, VWAP and levels; an options helper; and paper trades.
+- **`/app/xray` — X-Ray:** every stock by move and setup strength, sector averages and breadth.
+- **`/app/trader` — AI Trader:** Claude trades on paper: balance, open position, market hours, every decision and risk check, the full trade history, and the test on past prices.
+- **`/app/paper` — Paper trading:** simulated trades that fill, stop out and hit targets on live prices. Charges and slippage are not included.
+- **`/app/learning` — Learning:** Six short lessons and a position-size calculator.
+- **`/app/community` and `/app/feedback`:** Save setups to copy into your own group, and keep a list of problems and ideas. Both stay on this computer.
+- **`/app/settings` — Settings:** Zerodha login and connection status, **Display & Ambient FX**, and **Alerts & Paper Trading** (zone, trap and top-5 alerts, sound, desktop pop-ups, optional Telegram, square-off), and **Terminal Rules** (poll interval, Top-N, min confluence signals, OB proximity %, confirm polls, min price, watchlist, ignore list).
 
 ---
 
-## Connecting Live Data (Optional: Upstox + Tredye)
+## Connecting Zerodha
 
-**Upstox (or Zerodha) alone is enough for the full list.** The stock list comes from the first of these that works:
+1. Open **http://localhost:4600/app/settings** and click **Log in with Zerodha**.
+2. Approve the login on Zerodha's page. You return to the app and prices load at once.
 
-1. **Tredye's live order-flow list**, when available.
-2. **The connected broker's F&O list:** every stock Upstox (or Zerodha) has live futures for, about 218. Names and sectors come from `src/market/fno-sectors.json`. Prices, VWAP, buy %, CVD, POC, book imbalance and futures OI all come from the broker's quotes and live tape. This is also used instead of a Tredye list saved on an earlier day (`data/last-live-snapshot.json`).
-3. **That saved Tredye copy**, if no broker is connected (the page notes its date).
-4. **The built-in NSE Sample Replay** (10 stocks: `RELIANCE`, `ICICIBANK`, `BHARTIARTL`, `TATAMOTORS`, `INFY`, `TCS`, etc.). The header then reads **SAMPLE**, never LIVE, and hovering over it says why.
+Zerodha ends the session from time to time. Home and Settings then say so, and one more login resumes it.
 
-`/api/state` reports which one is in use (`universeSource`: `TREDYE`, `BROKER`, `TREDYE_SNAPSHOT` or `SAMPLE`) and why (`universeNote`).
+- **Stock list:** every NSE stock with live futures (about 220). Names and sectors come from `src/market/fno-sectors.json`.
+- **Request pacing:** the hosted server refuses clients that ask too often (about 100 requests a minute brought HTTP 429), so requests go through one queue: at most one a second, quotes first, slower after a refusal. Quotes refresh every 10 s. The first load of a session takes about 4 minutes for all candles and about 8 more for futures OI; the biggest movers come first, and both are saved in `data/`.
+- **Not logged in:** the app shows 10 built-in sample stocks, clearly marked **SAMPLE**.
+- **Own server:** `ZERODHA_MCP_URL`, `ZERODHA_MCP_TRANSPORT` and `ZERODHA_MCP_COMMAND` / `ZERODHA_MCP_ARGS` in `.env` point the app at a self-hosted `kite-mcp-server` (not paced).
+- **Backtest:** `npm run backtest:ob -- --provider zerodha-mcp`.
 
-### 1. Upstox Real-Time Quotes, Depth & WebSocket V3
-1. Open **http://localhost:4600/app/settings** (or click **⚙** at the bottom of the left sidebar).
-2. **Option A — 1-Year Analytics Token (Recommended):** Generate an Analytics Token in [Upstox Developer Apps](https://account.upstox.com/developer/apps), paste it under **One-Time Login**, and click **Save 1-Year Token**.
-3. **Option B — Daily OAuth Login:** In the [Upstox Developer Console](https://account.upstox.com/developer/apps/createapp), set your app's **Redirect URL** to:
-   ```text
-   http://localhost:4600/api/upstox/callback
-   ```
-   Paste your **API Key** and **API Secret** on `/app/settings` and click **Save & Login with Upstox** (saved locally in `.env`).
+The older Upstox and Tredye clients are still in `src/` for the tests and the offline backtest, but the app does not use them. Notes about them further down describe that older code.
 
-### 1b. Alternative: Zerodha Kite MCP (`https://mcp.kite.trade/mcp`)
-Instead of Upstox, you can connect via Zerodha's **Kite Model Context Protocol (MCP)** server:
-1. Open **http://localhost:4600/app/settings** → **Zerodha Kite MCP**.
-2. Keep the default Streamable HTTP URL (`https://mcp.kite.trade/mcp`) or configure `sse` / local `stdio` (`ZERODHA_MCP_COMMAND` + `ZERODHA_MCP_ARGS`).
-3. Click **Login via Kite MCP** to authorize in your Zerodha browser session (or paste a Bearer token), then click **Verify & Activate MCP** (or set `MARKET_DATA_PROVIDER=zerodha_mcp` in `.env`).
-4. For historical backtests with Zerodha MCP, pass `--provider zerodha-mcp` to `npm run backtest:ob`.
+---
 
-### 2. Tredye Session (`.env`, optional)
-Not needed with Upstox or Zerodha connected (see above). To use Tredye's own list, copy `.env.example` to `.env` and set `TREDYE_EMAIL` + `TREDYE_PASSWORD` (or `TREDYE_COOKIE` from Chrome DevTools `Network` → `/api/orderflow` → `Cookie`).
+## The AI Trader (paper money only)
 
-```bash
-cp .env.example .env
-npm start
-```
+Every finished 5-minute candle, code finds setups and drops whatever breaks a limit. Claude then picks one or none. A fresh price and the whole risk check follow before the paper order. Stops, targets and the 15:15 exit run every 5 seconds without Claude.
+
+- **Claude account:** connect it under Settings, Claude. It uses the Claude Code login on this computer, or an API key from platform.claude.com where Claude Code is not installed (checked first, then saved to `.env`). The model is Opus 5.6 unless you choose Sonnet 5.6. It asks at most 40 short questions a day.
+- **Limits at the start:** ₹10,000 paper balance, 1% risk per trade, 2% a day, 5% a week, 2 trades a day, one position at a time, no leverage, nothing overnight.
+- **No real orders:** the app contains no live broker, and refuses every Zerodha call that could change your account. `LIVE_TRADING_ENABLED=true` makes the agent refuse to run.
+- **Past test:** over 52 sessions the rules lost ₹1,084 of ₹10,000 after charges (61 trades, 37.7% won). Claude's choices are not part of that test.
+
+See [docs/REPOSITORY_AUDIT.md](docs/REPOSITORY_AUDIT.md) and [docs/SERVICE_MIGRATION_PLAN.md](docs/SERVICE_MIGRATION_PLAN.md).
+
+---
+
+## How accurate is the strength score?
+
+Tested on 220 stocks over 51 sessions (12 Oct to 24 Dec 2026), 27,097 readings: price moved the predicted way one hour later **50.2%** of the time, and 50.7% for scores of 60 and up. Limit orders at the zones averaged **−0.20× the risk** after costs. That is a coin toss, so the score is a way to find stocks to look at, not a prediction. Futures positions and order flow are not part of this test, because their history is not available. `npm run backtest:radar` repeats it on newer data.
 
 ---
 
@@ -179,6 +187,19 @@ For full formulas and examples, see [docs/ORDER_FLOW_RANKING.md](docs/ORDER_FLOW
 
 ---
 
+## Zones on the Cards and Popups
+
+`src/engine/zone-setups.js`, from **finished 5-minute candles** only:
+
+- **Block:** the last opposite candle before a candle **closes** beyond an earlier swing or the first 15 minutes' range. The move must leave a gap or travel at least 1.8× the average candle range.
+- **Broken:** a finished candle closes through the block's far edge (a wick does not count). The newest block still intact is the current setup; earlier ones stay on the chart, unlabelled. With none intact the card says `NO INTACT ORDER BLOCK`.
+- **Levels:** `Z` is the block's near edge and `S1` (bearish: `R1`) sits beyond its far edge. The two levels ahead are untested swings, the day's extreme or the opposing block; the popup says when one is only projected.
+- **Nothing is made up on a live list:** stocks without a price are left off the board, and missing candles or OI show as missing. Only the built-in `SAMPLE` uses modelled paths.
+
+Alerts use their own 3-minute detection (`src/engine/orderblocks.js`), so an alert's zone can differ from the card's.
+
+---
+
 ## Reading the Order Block Tiles
 
 Each tile in the funnel (top 20 contenders per side) is a **volume-at-price ladder**: one horizontal bar per price level, highest price at the top. Nothing in it is simulated.
@@ -234,15 +255,14 @@ A dead feed sends nothing, so the page used to keep showing `WS LIVE` and the la
 - **Silent-socket watchdog** (`src/upstox/client.js`, rule in `src/engine/feed-health.js`): a WebSocket can stay open while the feed behind it dies — on 14 Dec 2026 the stocks ticking per minute fell from 218 to 1 between 14:10 and 14:14 with no close or error, so the reconnect-on-close never fired and prices updated only from the once-a-minute REST poll. Every 10 s in market hours, if fewer than 10% of the subscribed stocks (and fewer than 5) ticked in the last minute, the socket is dropped and reconnected. Each reconnect gets a grace period before it is judged again — 45 s, doubling with every reconnect that brings nothing back (90 s, 180 s, then every 5 min) — so a real exchange halt is not hammered. `/api/upstox/status` shows `wsTickAt` (last WebSocket tick; `lastTickAt` also moves on REST polls), `wsActiveStocks` and `wsSilentReconnects`, plus `wsError` and `wsErrorSince`: why the feed is down and since when, kept until the socket opens again (unlike `lastError`, which the next successful REST call clears).
 - **One live-feed connection, and patience when refused** (`src/upstox/client.js`): Upstox allows 2 live-feed connections per user (5 with Upstox Plus), counted across every app, script and device on the account, and refuses any more with HTTP 403. The client opens one connection at a time — the retry timer, the watchdog and the poll can all ask for the feed, but they share a single attempt, and a socket being replaced is always closed first so it never keeps a slot. A dropped connection is retried within seconds; a refused handshake waits 1, 2, 5 and 10 minutes, then every 15, instead of knocking every 30 s. Saving a new token in Settings skips the wait. `/api/upstox/status` reports `wsRefusals` and `wsRetryAt`, and the Settings page shows when the next try is due. A 403 that persists with this app's feed stopped means the slots are taken elsewhere (another app or device on the same Upstox account) or held on Upstox's side; per Upstox's developer forum, the Analytics Token needs no separate feed permission.
 
-### Order-block rules over time (`/edge`)
+### Order-block rules over time (`npm run backtest:trend`)
 
-One small chart per rule the live ranking applies (`OB_RULES`: zone width, the 2.5 ATR hard filter, staleness, impulse strength, VWAP side, time of day), from the same backtest as `npm run backtest:ob` (`src/engine/rule-trend.js`):
+One entry per rule the live ranking applies (`OB_RULES`: zone width, the 2.5 ATR hard filter, staleness, impulse strength, VWAP side, time of day), from the same backtest as `npm run backtest:ob` (`src/engine/rule-trend.js`):
 
 - **Trades:** the live setup only — limit at the zone edge, stop 0.5 × ATR beyond it, first retest, target 1.5R.
-- **Lines:** weekly win % (target before stop) of trades that **met** the rule (blue, solid) vs trades that **broke** it (orange, dashed). Hollow points: under 30 trades that week. Shaded: the last 4 weeks. Hover or focus a chart for each week's win %, net R and trade count; the table view lists every number.
+- **Weekly results:** win % (target before stop) of trades that met the rule and of trades that broke it.
 - **Verdict** (met − broken net R over the last 4 weeks, after a 0.05% cost, in standard errors): `holding` (≥ 2 SE ahead), `weakening` (it was ahead over the window, now 1–2 SE behind), `fading` (≥ 2 SE behind: the rule has stopped working), `no edge`, `unclear` (within noise).
-- **Refresh:** after each session closes (once Upstox has its candles, ~15:50 IST), the server re-runs the backtest in a child process, fetching only the missing days into `data/backtest-cache/`. Upstox's historical endpoint never includes the current day, so the day just closed comes from its intraday endpoint. A cache counts only the days it holds full bars for.
-- **Failures:** each Upstox request gives up after 30 s and is retried (up to 4 tries). A symbol that still fails falls back to its cached days. If more than 10% of symbols fail, nothing is written and the server retries 2 h later. The server log gives the reason: a timeout, or the exit code with the run's last error line.
+- **Failures:** each Upstox request gives up after 30 s and is retried (up to 4 tries). A symbol that still fails falls back to its cached days. If more than 10% of symbols fail, nothing is written.
 
 **Buy / sell split limits** (`src/engine/aggressor.js`):
 - It needs the live Upstox WebSocket feed and covers only the time **since the feed connected** — start at 11:00 and 09:15–11:00 stays grey.
@@ -269,23 +289,25 @@ One small chart per rule the live ranking applies (`OB_RULES`: zone width, the 2
 ├── config.json                     # Default terminal rules
 ├── data/                           # Sample fixture, instrument map & local SQLite DB (ignored)
 ├── docs/ORDER_FLOW_RANKING.md      # Detailed ranking & scoring formulas
-├── scripts/                        # Example macOS launchd plist template
+├── scripts/                        # Backtests and an example macOS launchd plist
 ├── src/
+│   ├── agent/                      # AI Trader: signals, risk gate, Claude, paper broker, backtest
 │   ├── app/ & src/components/      # Next.js App Router views (OrderBlock & Settings)
 │   ├── client/                     # Modular frontend CSS/JS bundles
 │   ├── config/                     # .env & config.json loaders
 │   ├── engine/                     # Flow scoring, Order Block detection, ranking & signals
 │   ├── market/                     # NSE market hours & holiday schedule (IST)
+│   ├── radar/                      # BlockRadar port: analysis, scanner, options, paper trades, alerts
 │   ├── server/                     # Express server, SSE stream & static HTML shells
 │   ├── service/                    # Polling loop & live/demo orchestration
 │   ├── store/                      # SQLite persistence (node:sqlite)
-│   ├── tredye/                     # Tredye order-flow API client
-│   └── upstox/                     # Upstox REST, OAuth, JWT & WebSocket V3 proto client
-└── test/engine.test.js             # Unit & integration test suite
+│   ├── tredye/                     # Older Tredye client (not used by the app)
+│   └── upstox/                     # Older Upstox client (not used by the app)
+└── test/                           # Unit & integration test suite
 ```
 
 ---
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The radar in `src/radar/` is based on BlockRadar, and the charges and breakout rule in `src/agent/` on india-trader-skill, both MIT.

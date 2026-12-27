@@ -622,3 +622,8 @@ html.peek #stage{width:auto;height:auto;transform:none;overflow:visible;contain:
 #inspector .g2>.row.note,#stack .sheet .g2>.row.note{min-width:0}
 #inspector .g2>.row.full,#stack .sheet .g2>.row.full{flex-basis:100%}
 .bridge{pointer-events:auto;cursor:pointer}
+
+/* no intact order block: the candles stay, the zone and its levels go. No candles yet: nothing is drawn */
+.chart.nozone .ob,.chart.nozone .lvl,.chart.nozone .chip2,.chart.nocandles>:not(.nzmsg){display:none}
+.chart .nzmsg{inset:0;justify-content:center;font:600 max(9px,calc(8.5px*var(--tx))) var(--f-ui);letter-spacing:.08em;color:var(--ink-3)}
+#obWaiting{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(520px,86vw);text-align:center;font:500 15px/1.5 var(--f-ui);color:var(--ink-2,#aab6c8);z-index:5}

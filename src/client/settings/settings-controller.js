@@ -134,8 +134,6 @@
     );
   };
 
-  let upstoxSaved = false;
-
   const setFormStatus = (el, text, kind = '') => {
     if (!el) return;
     el.className = 'form-status' + (kind ? ` ${kind}` : '');
@@ -167,152 +165,19 @@
     return { input, reset: () => setVisible(false) };
   };
 
-  const formatIstTimestamp = ms => {
-    if (!ms) return '';
-    try {
-      return new Date(ms).toLocaleString('en-IN', {
-        timeZone: 'Asia/Kolkata',
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-    } catch {
-      return '';
-    }
-  };
-
-  const renderUpstoxStatus = u => {
-    const section = document.getElementById('upstoxSection');
-    const badge = document.getElementById('upstoxStatusBadge');
-    const metaEl = document.getElementById('upstoxTokenMeta');
-    const keysPill = document.getElementById('oauthKeysSummaryPill');
-    const redirEl = document.getElementById('upstoxRedirectCode');
-    const tokenInput = document.getElementById('upstoxAnalyticsToken');
-    const keyInput = document.getElementById('upstoxApiKey');
-    const secretInput = document.getElementById('upstoxApiSecret');
-    const connectBtn = document.getElementById('upstoxConnectBtn');
-    const disBtn = document.getElementById('upstoxDisconnectBtn');
-
-    if (redirEl && u.redirectUri) redirEl.textContent = u.redirectUri;
-    if (keyInput && u.apiKeyPreview && u.hasApiKey) {
-      keyInput.placeholder = `Saved (${u.apiKeyPreview}) — leave blank to keep`;
-    }
-    if (secretInput && u.configured) {
-      secretInput.placeholder = 'Saved on server — leave blank to keep';
-    }
-    if (keysPill) {
-      keysPill.className = 'summary-pill' + (u.configured ? ' ok' : '');
-      keysPill.textContent = u.configured
-        ? `Keys saved${u.apiKeyPreview ? ' (' + u.apiKeyPreview + ')' : ''}`
-        : 'Not set';
-    }
-    if (connectBtn) {
-      connectBtn.textContent = u.configured ? 'Login Today with Saved Keys' : 'Save Keys & Login with Upstox';
-    }
-    if (tokenInput) {
-      const hasAnalyticsToken = Boolean(u.connected && u.tokenType === 'analytics');
-      tokenInput.placeholder = hasAnalyticsToken
-        ? 'Active 1-Year Analytics Token saved (paste a new one to replace)'
-        : 'Paste 1-Year Analytics Token';
-      tokenInput.required = !hasAnalyticsToken;
-      const reqStar = document.getElementById('analyticsReqStar');
-      if (reqStar) reqStar.hidden = hasAnalyticsToken;
-    }
-
-    if (section) section.classList.toggle('is-connected', Boolean(u.connected));
-
-    // connected, but the live WebSocket feed is failing (e.g. Upstox refusing it with HTTP 403)
-    const feedDown = Boolean(u.connected && !u.wsConnected && u.wsError);
-
-    if (badge) {
-      let badgeCls = 'status-pill';
-      let badgeText = 'Not connected';
-      if (u.connected) {
-        badgeCls += feedDown ? ' warn' : ' ok';
-        const feed = u.wsConnected ? ' · WS Live' : feedDown ? ' · Live feed down' : '';
-        if (u.tokenType === 'analytics') {
-          badgeText = `Connected · 1-Year Analytics Token${feed}`;
-        } else if (u.tokenType === 'daily_oauth') {
-          badgeText = `Connected · Daily OAuth${u.user?.userName ? ' · ' + u.user.userName : ''}${feed}`;
-        } else {
-          badgeText = `Connected${u.user?.userName ? ' · ' + u.user.userName : ''}${feed}`;
-        }
-      } else if (u.tokenExpired) {
-        badgeCls += ' err';
-        badgeText = 'Daily token expired · Paste 1-Year Token';
-      } else if (u.authFailed) {
-        badgeCls += ' err';
-        badgeText = 'Token rejected · Update Token';
-      } else if (u.configured) {
-        badgeCls += ' warn';
-        badgeText = 'API keys saved · Token needed';
-      }
-      badge.className = badgeCls;
-      badge.textContent = badgeText;
-    }
-
-    if (metaEl) {
-      let metaText =
-        'Use a 1-Year Analytics Token below so you never have to log in or enter keys daily.';
-      let isErr = false;
-      const expStr = formatIstTimestamp(u.expiresAt);
-      if (u.connected) {
-        if (u.tokenType === 'analytics') {
-          const daysTxt = u.expiresInDays !== null ? `${u.expiresInDays} days left` : 'Active';
-          metaText = `1-Year Analytics Token active · ${daysTxt}${expStr ? ` (expires ${expStr} IST)` : ''}. No daily login required.`;
-        } else if (expStr) {
-          metaText = `Daily OAuth session active · expires ${expStr} IST. Switch to an Analytics Token below to stop daily logins.`;
-        }
-      } else if (u.tokenExpired) {
-        isErr = true;
-        metaText = `Your daily Upstox token expired${expStr ? ` at ${expStr} IST` : ''}. Upstox OAuth tokens reset every day at 03:30 AM IST — paste a 1-Year Analytics Token below once to avoid daily login.`;
-      } else if (u.authFailed && u.lastError) {
-        isErr = true;
-        metaText = `Upstox rejected the active token: ${u.lastError}`;
-      } else if (u.configured) {
-        metaText =
-          'Your API Key & Secret are already saved on this server. Paste a 1-Year Analytics Token below for one-time setup, or open Daily OAuth Login to re-authorize with saved keys.';
-      }
-      if (feedDown) {
-        isErr = true;
-        const since = formatIstTimestamp(u.wsErrorSince);
-        let next = '';
-        try {
-          next = u.wsRetryAt
-            ? new Date(u.wsRetryAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })
-            : '';
-        } catch {
-          next = '';
-        }
-        const why = /HTTP 403/.test(u.wsError || '')
-          ? ' Upstox refuses it while all of your account’s feed connections (2, or 5 with Upstox Plus, across every app and script) are in use.'
-          : '';
-        metaText += ` Live feed down: ${u.wsError}${since ? ` since ${since} IST` : ''}.${why} Prices still update on every poll; ${
-          next ? `next try at ${next} IST.` : 'the feed keeps retrying on its own.'
-        }`;
-      }
-      metaEl.className = 'help-text' + (isErr ? ' is-err' : '');
-      metaEl.textContent = metaText;
-    }
-
-    if (disBtn) disBtn.hidden = !(u.connected || u.hasToken);
-  };
-
   let zerodhaTransportDirty = false;
   let zerodhaServerTransport = 'auto';
 
   // inputs=false (the periodic status refresh) updates only badges and text, never what is typed
-  const renderZerodhaStatus = (z, activeProvider, { inputs = true } = {}) => {
+  const renderZerodhaStatus = (z, st, { inputs = true } = {}) => {
     const badge = document.getElementById('zerodhaStatusBadge');
     const meta = document.getElementById('zerodhaMeta');
     const urlInput = document.getElementById('zerodhaMcpUrl');
     const transportSel = document.getElementById('zerodhaMcpTransport');
-    const providerSel = document.getElementById('marketProviderSelect');
+    const feed = document.getElementById('zerodhaFeed');
+    const loginBtn = document.getElementById('zerodhaLoginBtn');
     const disBtn = document.getElementById('zerodhaDisconnectBtn');
 
-    if (inputs && providerSel && activeProvider) providerSel.value = activeProvider;
     if (inputs && urlInput && z.mcpUrl && document.activeElement !== urlInput) urlInput.value = z.mcpUrl;
     if (z.mcpTransport) zerodhaServerTransport = z.mcpTransport;
     if (inputs && transportSel && z.mcpTransport && document.activeElement !== transportSel) {
@@ -326,28 +191,32 @@
       let txt = 'Not connected';
       if (z.connected) {
         cls += ' ok';
-        txt = `Connected${z.user?.userName ? ' · ' + z.user.userName : ''}${z.wsConnected ? ' · MCP Live' : ''}`;
-      } else if (z.authFailed) {
+        txt = `Connected${z.user?.userName ? ' · ' + z.user.userName : ''}`;
+      } else if (z.authFailed || z.tokenExpired) {
         cls += ' err';
-        txt = 'Auth required · Login via Kite MCP';
-      } else if (z.hasToken) {
-        // `configured` is always true (the hosted MCP URL is the default), so only a saved
-        // session means there is something to verify
-        cls += ' warn';
-        txt = 'Session saved · Verify';
+        txt = 'Signed out · Log in again';
       }
-      if (activeProvider === 'zerodha_mcp') txt += ' · Active';
       badge.className = cls;
       badge.textContent = txt;
     }
+    if (loginBtn) loginBtn.textContent = z.connected ? 'Log in again' : 'Log in with Zerodha';
 
-    if (meta && z.lastError && z.authFailed) {
-      meta.className = 'help-text is-err';
-      meta.textContent = `Zerodha MCP: ${z.lastError}`;
-    } else if (meta && z.connected) {
-      meta.className = 'help-text';
-      const toolCount = Array.isArray(z.tools) ? z.tools.length : 0;
-      meta.textContent = `Connected via ${z.mcpTransport || 'http'} (${z.mcpUrl || 'mcp.kite.trade'})${toolCount ? ` · ${toolCount} MCP tools discovered` : ''}.`;
+    if (meta) {
+      meta.className = 'help-text' + (z.connected || !z.authFailed ? '' : ' is-err');
+      meta.textContent = z.connected
+        ? 'All prices, candles and open interest come from your Zerodha account. This site only reads market data and never places orders.'
+        : z.authFailed || z.tokenExpired
+        ? 'Zerodha ended the session, so prices have stopped. Log in again to continue.'
+        : 'Log in once to load all F&O stocks with live prices. This site only reads market data and never places orders.';
+    }
+    if (feed) {
+      const tape = st.tape || {};
+      const limited = /429|rate limit/i.test(z.lastError || '');
+      feed.textContent = !z.connected
+        ? ''
+        : `${tape.total || 0} stocks and ${z.futuresLive || 0} futures priced · charts loaded for ${tape.ready || 0} of ${tape.total || 0}${
+            limited ? ' · waiting for Zerodha’s request limit, then loading continues' : ''
+          }`;
     }
 
     if (disBtn) disBtn.hidden = !(z.connected || z.hasToken);
@@ -361,10 +230,7 @@
       const res = await fetch('/api/state', { cache: 'no-store' });
       if (!res.ok) return;
       const st = await res.json();
-      const u = st.upstox || {};
-      upstoxSaved = Boolean(u.hasApiKey && u.configured);
-      renderUpstoxStatus(u);
-      renderZerodhaStatus(st.zerodhaMcp || {}, st.marketProvider || 'upstox', { inputs });
+      renderZerodhaStatus(st.zerodhaMcp || {}, st, { inputs });
 
       if (rulesLoaded && !rules) return;
       rulesLoaded = true;
@@ -464,167 +330,9 @@
   };
   initFxControls();
 
-  const copyBtn = document.getElementById('copyRedirectBtn');
-  const upstoxStatus = document.getElementById('upstoxStatusMsg');
-  if (copyBtn) {
-    copyBtn.addEventListener('click', () => {
-      const txt =
-        document.getElementById('upstoxRedirectCode')?.textContent ||
-        'http://localhost:4600/api/upstox/callback';
-      navigator.clipboard?.writeText(txt).catch(() => {});
-      copyBtn.textContent = 'Copied!';
-      setFormStatus(upstoxStatus, 'Redirect URL copied to clipboard.', 'ok');
-      setTimeout(() => {
-        copyBtn.textContent = 'Copy';
-      }, 1500);
-    });
-  }
-
-  const analyticsToggle = bindSecretToggle('toggleAnalyticsBtn', 'upstoxAnalyticsToken', 'Analytics Token');
-  const secretToggle = bindSecretToggle('toggleSecretBtn', 'upstoxApiSecret', 'API Secret');
-  const analyticsInput = analyticsToggle?.input || document.getElementById('upstoxAnalyticsToken');
-  const secretInput = secretToggle?.input || document.getElementById('upstoxApiSecret');
-
-  const tokenForm = document.getElementById('upstoxTokenForm');
-  const tokenStatus = document.getElementById('upstoxTokenStatusMsg');
-  const saveTokenBtn = document.getElementById('upstoxSaveTokenBtn');
-  const resetTokenControl = stillConnected => {
-    if (!tokenForm || !analyticsInput) return;
-    analyticsInput.required = !stillConnected;
-    tokenForm.reset();
-    analyticsToggle?.reset();
-    dirtyState.delete(analyticsInput);
-    updateFallbackClasses(analyticsInput, false);
-    syncAria(analyticsInput, false);
-  };
-
-  if (tokenForm && analyticsInput) {
-    tokenForm.addEventListener('submit', async e => {
-      e.preventDefault();
-      analyticsInput.required = true;
-      if (!validateFormOrFocus(tokenForm)) return;
-
-      if (saveTokenBtn) saveTokenBtn.disabled = true;
-      setFormStatus(tokenStatus, 'Verifying token with Upstox…');
-      try {
-        const res = await fetch('/api/upstox/token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ token: analyticsInput.value.trim() }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          setFormStatus(tokenStatus, data.error || 'Token verification failed.', 'err');
-          return;
-        }
-        resetTokenControl(Boolean(data.status?.connected));
-        const days = data.status?.expiresInDays;
-        const msg =
-          days !== null && days !== undefined
-            ? `Token verified & saved (${days} days remaining). Live quotes & WebSocket starting.`
-            : 'Upstox token verified & saved. Live quotes & WebSocket starting.';
-        setFormStatus(tokenStatus, msg, 'ok');
-        refreshState();
-      } catch {
-        setFormStatus(tokenStatus, 'Network error contacting Upstox token verification endpoint.', 'err');
-      } finally {
-        if (saveTokenBtn) saveTokenBtn.disabled = false;
-      }
-    });
-  }
-
-  const upstoxForm = document.getElementById('upstoxForm');
-  const keyInput = document.getElementById('upstoxApiKey');
-  const connectBtn = document.getElementById('upstoxConnectBtn');
-  if (upstoxForm) {
-    upstoxForm.addEventListener('submit', async e => {
-      e.preventDefault();
-      const apiKey = keyInput?.value.trim() || '';
-      const apiSecret = secretInput?.value.trim() || '';
-
-      // Require keys only if none are saved yet, or if user started entering one
-      const needKeys = !upstoxSaved || Boolean(apiKey || apiSecret);
-      if (keyInput) keyInput.required = needKeys && (!upstoxSaved || Boolean(apiSecret));
-      if (secretInput) secretInput.required = needKeys && (!upstoxSaved || Boolean(apiKey));
-
-      if (!validateFormOrFocus(upstoxForm)) return;
-
-      const redirectUri =
-        document.getElementById('upstoxRedirectCode')?.textContent?.trim() ||
-        'http://localhost:4600/api/upstox/callback';
-      if (connectBtn) connectBtn.disabled = true;
-      setFormStatus(upstoxStatus, 'Saving Upstox keys & preparing login…');
-
-      try {
-        const res = await fetch('/api/upstox/config', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            apiKey: apiKey || undefined,
-            apiSecret: apiSecret || undefined,
-            redirectUri,
-          }),
-        });
-        const data = await res.json();
-        if (!data.ok || !data.authUrl) {
-          // a refused save (e.g. "UPSTOX_API_KEY must be a single line") says why; otherwise keys are missing
-          setFormStatus(upstoxStatus, data.error || 'Please enter both Upstox API Key and API Secret.', 'err');
-          if (connectBtn) connectBtn.disabled = false;
-          return;
-        }
-        window.location.href = data.authUrl;
-      } catch {
-        setFormStatus(upstoxStatus, 'Network error contacting Upstox setup endpoint.', 'err');
-        if (connectBtn) connectBtn.disabled = false;
-      }
-    });
-  }
-
-  const disBtn = document.getElementById('upstoxDisconnectBtn');
-  if (disBtn) {
-    disBtn.addEventListener('click', async () => {
-      await fetch('/api/upstox/disconnect', { method: 'POST' });
-      resetTokenControl(false);
-      setFormStatus(tokenStatus, 'Upstox token cleared.', 'ok');
-      setFormStatus(upstoxStatus, '');
-      refreshState();
-    });
-  }
-
   const zerodhaTokenToggle = bindSecretToggle('toggleZerodhaTokenBtn', 'zerodhaMcpToken', 'Zerodha MCP Token');
   const zerodhaTokenInput = zerodhaTokenToggle?.input || document.getElementById('zerodhaMcpToken');
   const zerodhaStatusMsg = document.getElementById('zerodhaStatusMsg');
-  const switchProviderBtn = document.getElementById('switchProviderBtn');
-  if (switchProviderBtn) {
-    switchProviderBtn.addEventListener('click', async () => {
-      const provider = document.getElementById('marketProviderSelect')?.value || 'upstox';
-      switchProviderBtn.disabled = true;
-      try {
-        const res = await fetch('/api/provider', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.ok) {
-          setFormStatus(
-            zerodhaStatusMsg,
-            `Active provider switched to ${data.marketProvider === 'zerodha_mcp' ? 'Zerodha Kite MCP' : 'Upstox API'}.`,
-            'ok'
-          );
-        } else {
-          // e.g. the chosen broker is not connected: say why, and put the dropdown back
-          setFormStatus(zerodhaStatusMsg, data.error || 'Failed to switch market data provider.', 'err');
-        }
-        refreshState();
-      } catch {
-        setFormStatus(zerodhaStatusMsg, 'Failed to switch market data provider.', 'err');
-      } finally {
-        switchProviderBtn.disabled = false;
-      }
-    });
-  }
-
   const zerodhaTransportEl = document.getElementById('zerodhaMcpTransport');
   if (zerodhaTransportEl) {
     zerodhaTransportEl.addEventListener('change', () => {
@@ -646,7 +354,7 @@
   if (zerodhaLoginBtn) {
     zerodhaLoginBtn.addEventListener('click', async () => {
       zerodhaLoginBtn.disabled = true;
-      setFormStatus(zerodhaStatusMsg, 'Requesting Kite login URL from Zerodha MCP…');
+      setFormStatus(zerodhaStatusMsg, 'Opening the Zerodha login…');
       try {
         const cfgRes = await fetch('/api/zerodha/config', {
           method: 'POST',
@@ -666,18 +374,18 @@
         }
         if (data.loginUrl) {
           if (data.authMode === 'oauth2') {
-            setFormStatus(zerodhaStatusMsg, 'Redirecting to Zerodha Kite MCP OAuth login…', 'ok');
+            setFormStatus(zerodhaStatusMsg, 'Taking you to Zerodha to log in…', 'ok');
             window.location.href = data.loginUrl;
             return;
           }
           window.open?.(data.loginUrl, '_blank', 'noopener');
           setFormStatus(
             zerodhaStatusMsg,
-            `Authorize in the opened Kite tab (${data.loginUrl}), then click "Verify & Activate MCP".`,
+            `Authorize in the opened Kite tab (${data.loginUrl}), then open Advanced and click "Save & check connection".`,
             'ok'
           );
         } else if (data.connected) {
-          setFormStatus(zerodhaStatusMsg, 'Already authenticated with Zerodha MCP.', 'ok');
+          setFormStatus(zerodhaStatusMsg, 'Already logged in to Zerodha.', 'ok');
           refreshState();
         }
       } catch {
@@ -694,7 +402,7 @@
     zerodhaForm.addEventListener('submit', async e => {
       e.preventDefault();
       if (zerodhaVerifyBtn) zerodhaVerifyBtn.disabled = true;
-      setFormStatus(zerodhaStatusMsg, 'Connecting & verifying Zerodha MCP session…');
+      setFormStatus(zerodhaStatusMsg, 'Checking the connection…');
       try {
         const cfgRes = await fetch('/api/zerodha/config', {
           method: 'POST',
@@ -718,7 +426,7 @@
         if (!res.ok || !data.ok) {
           setFormStatus(
             zerodhaStatusMsg,
-            data.error || 'Zerodha MCP verification failed. Click "Login via Kite MCP" first.',
+            data.error || 'Zerodha did not accept the connection. Click "Log in with Zerodha" first.',
             'err'
           );
           return;
@@ -727,7 +435,7 @@
         zerodhaTokenToggle?.reset();
         setFormStatus(
           zerodhaStatusMsg,
-          'Zerodha Kite MCP verified & activated! Live quote polling starting.',
+          'Connected. Prices are loading.',
           'ok'
         );
         refreshState();
@@ -744,7 +452,7 @@
     zerodhaDisBtn.addEventListener('click', async () => {
       await fetch('/api/zerodha/disconnect', { method: 'POST' });
       if (zerodhaTokenInput) zerodhaTokenInput.value = '';
-      setFormStatus(zerodhaStatusMsg, 'Zerodha MCP session disconnected.', 'ok');
+      setFormStatus(zerodhaStatusMsg, 'Disconnected from Zerodha.', 'ok');
       refreshState();
     });
   }

@@ -5,6 +5,11 @@ const path = require('node:path');
 const express = require('express');
 const compression = require('compression');
 const { getFontsBundleCss } = require('./fonts-bundle');
+const { renderPage, PAGES, SHORT_PATHS, NOT_FOUND } = require('./pages');
+const { buildHomeSummary } = require('../engine/home-summary');
+const { mountRadar } = require('../radar/routes');
+const { mountAgent } = require('../agent/routes');
+const { cleanNote, NOTE_KINDS } = require('../engine/notes');
 const {
   getOrderBlockCssBundle,
   getOrderBlockLightCss,
@@ -12,6 +17,7 @@ const {
 } = require('../client/orderblock');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const CLIENT_SITE_DIR = path.resolve(__dirname, '../client/site');
 const CLIENT_SETTINGS_DIR = path.resolve(__dirname, '../client/settings');
 const NODE_MODULES_DIR = path.join(process.cwd(), 'node_modules');
 
@@ -64,6 +70,16 @@ function createDashboardServer(appController) {
     const boundPort = server.address()?.port;
     if (!isAllowedLocalHost(req.headers.host, boundPort)) {
       return res.status(403).json({ error: 'Forbidden: invalid Host header' });
+    }
+    return next();
+  });
+
+  // Another website open in the same browser must not be able to change anything here, or frame a page
+  app.use((req, res, next) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' });
+    const origin = req.headers.origin;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && origin !== `http://${req.headers.host}`) {
+      return res.status(403).json({ error: 'Forbidden: request from another site' });
     }
     return next();
   });
@@ -123,6 +139,43 @@ function createDashboardServer(appController) {
     })
   );
 
+  // Home page: market depth, top setups and sectors
+  app.get(
+    '/api/home',
+    asyncHandler(async (_req, res) => {
+      const snap = await appController.getOrderBlockFunnelSnapshot({ sector: 'ALL', side: 'ALL', sort: 'MAX_GAINS' });
+      const broker = appController.getBrokerClient().getStatus();
+      res.set('Cache-Control', 'no-store');
+      res.json({
+        ...buildHomeSummary(snap),
+        broker: { connected: broker.connected, name: broker.user?.userName || '', lastTickAt: broker.lastTickAt, error: broker.lastError },
+        tape: appController.tapeProgress(),
+        posts: appController.store.listNotes('setup', 3),
+      });
+    })
+  );
+
+  // Setup posts and feedback: stored in the local database only
+  const rowId = req => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) throw Object.assign(new Error('Not found'), { status: 404 });
+    return id;
+  };
+  const found = (res, ok) => (ok ? res.json({ ok: true }) : res.status(404).json({ error: 'Not found' }));
+  app.get('/api/notes', (req, res) => {
+    const kind = String(req.query.kind || '');
+    if (!NOTE_KINDS.has(kind)) return res.status(400).json({ error: 'Unknown note type' });
+    res.set('Cache-Control', 'no-store');
+    return res.json({ notes: appController.store.listNotes(kind) });
+  });
+  app.post('/api/notes', (req, res) => {
+    res.status(201).json({ ok: true, id: appController.store.addNote(cleanNote(req.body)) });
+  });
+  app.delete('/api/notes/:id', (req, res) => found(res, appController.store.deleteNote(rowId(req))));
+
+  mountRadar(app, appController.radar);
+  mountAgent(app, appController.agent);
+
   // Stock detail (candles + OBs + depth + profile)
   app.get(
     '/api/stock/:symbol',
@@ -161,93 +214,98 @@ function createDashboardServer(appController) {
     }
   });
 
-  // Upstox OAuth2 & Real-time Feed Endpoints
-  app.get('/api/upstox/status', (_req, res) => {
-    res.set('Cache-Control', 'no-store');
-    res.json({ ok: true, status: appController.getUpstoxStatus() });
-  });
+  // Older brokers: only for a service created without zerodhaOnly (the app itself always sets it)
+  if (!appController.zerodhaOnly) {
+    // Upstox OAuth2 & Real-time Feed Endpoints
+    app.get('/api/upstox/status', (_req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res.json({ ok: true, status: appController.getUpstoxStatus() });
+    });
 
-  app.post('/api/upstox/config', (req, res) => {
-    const body = req.body || {};
-    const out = appController.updateUpstoxConfig(body);
-    res.json(out);
-  });
+    app.post('/api/upstox/config', (req, res) => {
+      const body = req.body || {};
+      const out = appController.updateUpstoxConfig(body);
+      res.json(out);
+    });
 
-  app.post(
-    '/api/upstox/token',
-    asyncHandler(async (req, res) => {
+    app.post(
+      '/api/upstox/token',
+      asyncHandler(async (req, res) => {
+        try {
+          const token = req.body?.token ?? req.body?.accessToken ?? '';
+          const out = await appController.saveUpstoxAccessToken(token);
+          res.json(out);
+        } catch (err) {
+          const status = Number.isInteger(err?.status) && err.status >= 400 ? err.status : 400;
+          res.status(status).json({ ok: false, error: err?.message || 'Failed to save Upstox token' });
+        }
+      })
+    );
+
+    app.get('/api/upstox/login', (_req, res) => {
       try {
-        const token = req.body?.token ?? req.body?.accessToken ?? '';
-        const out = await appController.saveUpstoxAccessToken(token);
-        res.json(out);
+        const url = appController.upstox.getAuthUrl();
+        res.redirect(302, url);
       } catch (err) {
-        const status = Number.isInteger(err?.status) && err.status >= 400 ? err.status : 400;
-        res.status(status).json({ ok: false, error: err?.message || 'Failed to save Upstox token' });
+        res.status(400).json({ error: err.message });
       }
-    })
-  );
+    });
 
-  app.get('/api/upstox/login', (_req, res) => {
-    try {
-      const url = appController.upstox.getAuthUrl();
-      res.redirect(302, url);
-    } catch (err) {
-      res.status(400).json({ error: err.message });
-    }
-  });
+    app.get(
+      '/api/upstox/callback',
+      asyncHandler(async (req, res) => {
+        const { code, error, error_description: errorDesc } = req.query;
+        if (error) {
+          return res
+            .status(400)
+            .send(
+              `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:sans-serif;padding:40px">` +
+                `<h2 style="color:#FF3B5C">Upstox Authorization Failed</h2>` +
+                `<p>${escapeHtml(errorDesc || error)}</p>` +
+                `<a href="/" style="color:#19E58C">Return to Terminal</a></body>`
+            );
+        }
+        if (!code) {
+          return res.status(400).send('Missing Upstox authorization code.');
+        }
+        const { profile } = await appController.completeUpstoxOAuth(String(code));
+        res.send(
+          `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:-apple-system,sans-serif;padding:40px">` +
+            `<h2 style="color:#19E58C">Upstox Real-Time Feed Connected</h2>` +
+            `<p>Signed in as <strong>${escapeHtml(profile.user_name || profile.user_id || 'Upstox User')}</strong>.</p>` +
+            `<p>Live quotes &amp; WebSocket V3 feed are now active on your local terminal.</p>` +
+            `<div style="margin-top:20px;display:flex;gap:12px">` +
+              `<a href="/app/orderblock" style="padding:10px 16px;background:#19E58C;color:#04060A;font-weight:700;border-radius:8px;text-decoration:none">Open Order Block Terminal</a>` +
+            `</div>` +
+            `<script>setTimeout(function(){ window.location.href = '/app/orderblock'; }, 1600);</script>` +
+          `</body>`
+        );
+      })
+    );
 
-  app.get(
-    '/api/upstox/callback',
-    asyncHandler(async (req, res) => {
-      const { code, error, error_description: errorDesc } = req.query;
-      if (error) {
-        return res
-          .status(400)
-          .send(
-            `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:sans-serif;padding:40px">` +
-              `<h2 style="color:#FF3B5C">Upstox Authorization Failed</h2>` +
-              `<p>${escapeHtml(errorDesc || error)}</p>` +
-              `<a href="/" style="color:#19E58C">Return to Terminal</a></body>`
-          );
-      }
-      if (!code) {
-        return res.status(400).send('Missing Upstox authorization code.');
-      }
-      const { profile } = await appController.completeUpstoxOAuth(String(code));
-      res.send(
-        `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:-apple-system,sans-serif;padding:40px">` +
-          `<h2 style="color:#19E58C">Upstox Real-Time Feed Connected</h2>` +
-          `<p>Signed in as <strong>${escapeHtml(profile.user_name || profile.user_id || 'Upstox User')}</strong>.</p>` +
-          `<p>Live quotes &amp; WebSocket V3 feed are now active on your local terminal.</p>` +
-          `<div style="margin-top:20px;display:flex;gap:12px">` +
-            `<a href="/app/orderblock" style="padding:10px 16px;background:#19E58C;color:#04060A;font-weight:700;border-radius:8px;text-decoration:none">Open Order Block Terminal</a>` +
-          `</div>` +
-          `<script>setTimeout(function(){ window.location.href = '/app/orderblock'; }, 1600);</script>` +
-        `</body>`
-      );
-    })
-  );
+    app.post('/api/upstox/disconnect', (_req, res) => {
+      const status = appController.disconnectUpstox();
+      res.json({ ok: true, status });
+    });
 
-  app.post('/api/upstox/disconnect', (_req, res) => {
-    const status = appController.disconnectUpstox();
-    res.json({ ok: true, status });
-  });
+    // Market Data Provider Switch & Zerodha Kite MCP Endpoints
+    app.post('/api/provider', (req, res) => {
+      const provider = req.body?.provider ?? req.body?.marketProvider ?? 'upstox';
+      // from the Settings page, only switch to a broker that is connected: switching to one that
+      // is not would cut off market data, and the choice is saved to .env for the next start
+      const out = appController.setMarketProvider(provider, { requireConnected: true });
+      res.status(out.ok === false ? 400 : 200).json(out);
+    });
+  }
 
-  // Market Data Provider Switch & Zerodha Kite MCP Endpoints
-  app.post('/api/provider', (req, res) => {
-    const provider = req.body?.provider ?? req.body?.marketProvider ?? 'upstox';
-    // from the Settings page, only switch to a broker that is connected: switching to one that
-    // is not would cut off market data, and the choice is saved to .env for the next start
-    const out = appController.setMarketProvider(provider, { requireConnected: true });
-    res.status(out.ok === false ? 400 : 200).json(out);
-  });
-
+  // Zerodha Kite MCP endpoints
   app.get('/api/zerodha/status', (_req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({
       ok: true,
       marketProvider: appController.marketProvider,
       status: appController.getZerodhaMcpStatus(),
+      problem: appController.brokerProblem(),
     });
   });
 
@@ -321,31 +379,34 @@ function createDashboardServer(appController) {
     '/api/zerodha/callback',
     asyncHandler(async (req, res) => {
       const { code, state, error, error_description: errorDesc } = req.query;
-      if (error) {
-        return res
+      const failed = why =>
+        res
           .status(400)
           .send(
             `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:sans-serif;padding:40px">` +
               `<h2 style="color:#FF3B5C">Zerodha Kite MCP Authorization Failed</h2>` +
-              `<p>${escapeHtml(errorDesc || error)}</p>` +
+              `<p>${escapeHtml(why)}</p>` +
               `<a href="/app/settings" style="color:#19E58C">Return to Settings</a></body>`
           );
+      if (error) return failed(String(errorDesc || error));
+      if (!code) return failed('Zerodha did not send a login code. Start the login again from Settings.');
+      let profile;
+      try {
+        ({ profile } = await appController.completeZerodhaMcpOAuth(String(code), state ? String(state) : ''));
+      } catch (err) {
+        return failed(err.message || 'The login could not be completed. Try again from Settings.');
       }
-      if (!code) {
-        return res.status(400).send('Missing Zerodha MCP authorization code.');
-      }
-      const { profile } = await appController.completeZerodhaMcpOAuth(String(code), state ? String(state) : '');
       const who = escapeHtml(profile?.user_name || profile?.user_id || 'Zerodha User');
       res.send(
         `<!doctype html><body style="background:#04060A;color:#EEF3FA;font-family:-apple-system,sans-serif;padding:40px">` +
-          `<h2 style="color:#19E58C">Zerodha Kite MCP Connected</h2>` +
+          `<h2 style="color:#19E58C">Zerodha connected</h2>` +
           `<p>Signed in as <strong>${who}</strong>.</p>` +
-          `<p>Live quotes, historical candles &amp; MCP polling are now active on your local terminal.</p>` +
+          `<p>Live prices, candles and open interest are loading now.</p>` +
           `<div style="margin-top:20px;display:flex;gap:12px">` +
-            `<a href="/app/orderblock" style="padding:10px 16px;background:#19E58C;color:#04060A;font-weight:700;border-radius:8px;text-decoration:none">Open Order Block Terminal</a>` +
+            `<a href="/" style="padding:10px 16px;background:#19E58C;color:#04060A;font-weight:700;border-radius:8px;text-decoration:none">Open Home</a>` +
             `<a href="/app/settings" style="padding:10px 16px;border:1px solid #2A3444;color:#EEF3FA;border-radius:8px;text-decoration:none">Back to Settings</a>` +
           `</div>` +
-          `<script>setTimeout(function(){ window.location.href = '/app/orderblock'; }, 1600);</script>` +
+          `<script>setTimeout(function(){ window.location.href = '/'; }, 1600);</script>` +
         `</body>`
       );
     })
@@ -387,6 +448,10 @@ function createDashboardServer(appController) {
     res.sendFile(path.join(NODE_MODULES_DIR, 'gsap/dist/gsap.min.js'), vendorCacheOpts);
   });
 
+  app.get('/vendor/lightweight-charts.js', (_req, res) => {
+    res.sendFile(path.join(NODE_MODULES_DIR, 'lightweight-charts/dist/lightweight-charts.standalone.production.js'), vendorCacheOpts);
+  });
+
   // Modular OrderBlock & Settings client bundles (ETag revalidated)
   app.get('/static/ob/orderblock.css', (_req, res) => {
     res.set('Content-Type', 'text/css; charset=utf-8');
@@ -409,36 +474,30 @@ function createDashboardServer(appController) {
   app.get(['/settings.js', '/static/settings/settings-controller.js'], (_req, res) => {
     res.sendFile(path.join(CLIENT_SETTINGS_DIR, 'settings-controller.js'));
   });
+  app.get('/static/settings/alerts-controller.js', (_req, res) => {
+    res.sendFile(path.join(CLIENT_SETTINGS_DIR, 'alerts-controller.js'));
+  });
+  app.get('/static/settings/claude-controller.js', (_req, res) => {
+    res.sendFile(path.join(CLIENT_SETTINGS_DIR, 'claude-controller.js'));
+  });
   app.get('/market-hours.js', (_req, res) => {
     res.sendFile(path.resolve(__dirname, '../market/hours.js'));
   });
 
-  // Order Block Terminal & dedicated Settings page
-  app.get(['/', '/app', '/app/orderblock'], (_req, res) => {
+  // Site pages (Home, Learning, Community, Feedback) share one shell
+  app.use('/static/site', express.static(CLIENT_SITE_DIR, { maxAge: 0 }));
+  for (const page of PAGES) {
+    app.get(page.paths, (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(renderPage(page)));
+  }
+
+  for (const [from, to] of Object.entries(SHORT_PATHS)) {
+    app.get(from, (req, res) => res.redirect(302, to + (req.originalUrl.match(/\?.*$/)?.[0] || '')));
+  }
+
+  // The terminal itself: /app/orderblock shows it in a frame, under the site's own bar and menu
+  app.get('/app/orderblock/terminal', (_req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, 'orderblock.html'));
   });
-  // Alert outcome / edge report (forward returns, MFE/MAE, T1-vs-stop by signal group)
-  app.get('/api/edge-report', (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    res.json(
-      appController.getEdgeReport({
-        days: req.query.days,
-        includeDemo: String(req.query.demo || '') === '1',
-      })
-    );
-  });
-
-  // Week-by-week edge of each order-block rule, from the backtest (refreshed after each session)
-  app.get('/api/edge/ob-rules', (_req, res) => {
-    res.set('Cache-Control', 'no-store');
-    const t = appController.getObRuleTrend?.();
-    res.json(t ? { ok: true, ...t } : { ok: false, error: 'No rule trend yet: run npm run backtest:trend' });
-  });
-
-  app.get(['/edge', '/app/edge'], (_req, res) => {
-    res.sendFile(path.join(PUBLIC_DIR, 'edge.html'));
-  });
-
   app.get(['/settings', '/app/settings'], (_req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, 'settings.html'));
   });
@@ -452,8 +511,13 @@ function createDashboardServer(appController) {
   );
 
   // 404 fallback
-  app.use((_req, res) => {
-    res.status(404).json({ error: 'Not found' });
+  app.use((req, res) => {
+    res.status(404);
+    // a person opening a wrong address gets a page with the menu; scripts get JSON
+    if (req.method === 'GET' && !/^\/(api|static|vendor)\//.test(req.path) && /text\/html/.test(req.get('accept') || '')) {
+      return res.type('html').send(renderPage(NOT_FOUND));
+    }
+    res.json({ error: 'Not found' });
   });
 
   // Central error handler

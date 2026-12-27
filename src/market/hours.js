@@ -21,6 +21,18 @@
     '2026-11-10', // Diwali-Balipratipada
     '2026-11-24', // Gurunanak Jayanti
     '2026-12-25', // Christmas
+    // 2027: from broker calendars that agree with each other, not yet checked against NSE's own circular.
+    // The agent also needs a trade within the last 2 minutes, so a wrong date here cannot open a position.
+    '2027-01-26', // Republic Day
+    '2027-03-10', // Id-ul-Fitr
+    '2027-03-22', // Holi
+    '2027-03-26', // Good Friday
+    '2027-04-14', // Dr. Baba Saheb Ambedkar Jayanti
+    '2027-04-15', // Sri Ram Navami
+    '2027-04-19', // Mahavir Jayanti
+    '2027-05-17', // Bakri Id
+    '2027-06-16', // Muharram
+    '2027-10-29', // Diwali Laxmi Pujan
   ]);
 
   const istFormatter = new Intl.DateTimeFormat('en-CA', {

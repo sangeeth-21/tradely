@@ -2,7 +2,6 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { execFile } = require('node:child_process');
 const { loadDotEnv, saveDotEnvKeyValues } = require('../config/env');
 const { loadDefaultConfig } = require('../config/defaults');
 const { getMarketStatus } = require('../market/hours');
@@ -12,7 +11,7 @@ const { ZerodhaMcpClient } = require('../zerodha/mcp-client');
 const { scoreAndRankUniverse, trailingRangePct } = require('../engine/flow');
 const { locateActionableOB } = require('../engine/orderblocks');
 const { compactIntradayPath } = require('../engine/intraday-path');
-const { LivePathTracker, sessionDay, sessionLive, sessionCloseMs, istDay } = require('../engine/live-path');
+const { LivePathTracker, sessionDay, sessionLive, istDay } = require('../engine/live-path');
 const { tapeFlowStats } = require('../engine/tape-flow');
 const { dailyOiSeries, stockOi } = require('../engine/oi-buildup');
 const { QUIET_SEC, tradeAgeSec } = require('../engine/feed-health');
@@ -29,6 +28,8 @@ const { createDashboardServer } = require('../server/server');
 const { createSampleDataset } = require('../../data/sample-fixture');
 // name + sector of each F&O stock, for a stock list built from the broker (which has neither)
 const FNO_STOCKS = require('../market/fno-sectors.json');
+const { RadarScanner } = require('../radar/scanner');
+const { TradingAgent } = require('../agent/agent');
 const { printDryRunSummary } = require('./dry-run-printer');
 
 class TredyeFlowService {
@@ -45,6 +46,9 @@ class TredyeFlowService {
     this.port = Number(options.port || process.env.PORT || 4600);
     this.dashboardUrl = `http://localhost:${this.port}`;
     this.dryRun = Boolean(options.dryRun);
+    // Zerodha is the only data source: no Tredye or Upstox requests, routes or settings (how the app
+    // itself runs, see src/index.js)
+    this.zerodhaOnly = Boolean(options.zerodhaOnly);
     // clock for market-hours decisions (injectable for tests)
     this.now = typeof options.now === 'function' ? options.now : () => Date.now();
 
@@ -71,7 +75,9 @@ class TredyeFlowService {
     )
       .trim()
       .toLowerCase();
-    if (this.demoMode && !options.marketProvider) {
+    if (this.zerodhaOnly) {
+      this.marketProvider = 'zerodha_mcp';
+    } else if (this.demoMode && !options.marketProvider) {
       this.marketProvider = 'upstox';
     } else if (
       requestedProvider === 'zerodha_mcp' ||
@@ -125,13 +131,12 @@ class TredyeFlowService {
     this.loadLivePaths();
     // prior-session OI per futures contract (Upstox daily candles), fetched once per session
     this.futOiDir = path.join(path.dirname(this.livePathsDir), 'futures-oi');
-    // week-by-week edge of each order-block rule (scripts/backtest-ob.js --trend), for /edge
-    this.ruleTrendFile = path.join(path.dirname(this.livePathsDir), 'ob-rule-trend.json');
-    this.ruleTrendRunAt = 0;
-    this.ruleTrendRunning = false;
     this.futOi = { day: null, byKey: {}, at: {} };
     this.seedingFutOi = false;
     this.loadFuturesOi();
+    // Board, MCX, Charts, X-Ray and Paper pages
+    this.radar = new RadarScanner(this, { dir: path.dirname(this.livePathsDir), ...options.radar });
+    this.agent = new TradingAgent(this, { dir: path.dirname(this.livePathsDir), ...options.agent });
   }
 
   futOiFile(day = sessionDay(Date.now())) {
@@ -216,6 +221,7 @@ class TredyeFlowService {
     let n = 0;
     try {
       for (const key of todo) {
+        if (this.stopped) break;
         try {
           const candles = await broker.fetchDailyCandlesByKey(key, from, day);
           // the session's own close OI only counts once the session is over (never a partial day)
@@ -224,7 +230,7 @@ class TredyeFlowService {
           if (++n % 25 === 0) this.saveFuturesOi();
         } catch (err) {
           if (err.status === 429 || err.status === 401) {
-            this.seedRetryAt = Date.now() + 120000;
+            this.seedRetryAt = Math.max(Date.now() + (broker.provider === 'zerodha_mcp' ? 20000 : 120000), broker.rateLimitedUntil || 0);
             break;
           }
         }
@@ -316,18 +322,24 @@ class TredyeFlowService {
     if (this.seedingLivePaths || this.seedingFutOi || !broker?.isConnected() || Date.now() < this.seedRetryAt) return;
     const now = Date.now();
     const day = sessionDay(now);
-    const todo = symbols.filter(s => this.livePaths.needsRefresh(s, now));
+    // Zerodha's request allowance is small and its quotes already extend every candle: re-fetch hourly
+    const refreshMs = broker.provider === 'zerodha_mcp' ? 60 * 60000 : undefined;
+    const todo = symbols.filter(s => this.livePaths.needsRefresh(s, now, refreshMs));
     if (!todo.length) return;
     this.seedingLivePaths = true;
+    let done = 0;
     try {
       for (const sym of todo) {
+        if (this.stopped) break;
         try {
           // a request that did not throw succeeded; no candles (just after 09:15, or a missing day) is a valid answer
           const candles = await broker.fetchSessionCandles(sym, day, 'minutes', 1);
           this.livePaths.seed(sym, candles || [], now);
+          // the biggest movers load first: show each batch without waiting for all the others
+          if (++done % 20 === 0) this.refreshFromTape();
         } catch (err) {
           if (err.status === 429 || err.status === 401) {
-            this.seedRetryAt = Date.now() + 120000;
+            this.seedRetryAt = Math.max(Date.now() + (broker.provider === 'zerodha_mcp' ? 20000 : 120000), broker.rateLimitedUntil || 0);
             break;
           }
           // anything else: leave this stock unseeded; a later run retries it
@@ -337,6 +349,89 @@ class TredyeFlowService {
     } finally {
       this.seedingLivePaths = false;
       this.saveLivePaths(true);
+    }
+  }
+
+  /** How many listed stocks have the current session's candles (the first load takes a few minutes). */
+  tapeProgress(nowMs = Date.now()) {
+    const syms = [...this.state.stocksBySymbol.keys()];
+    return { ready: syms.filter(s => this.livePaths.isSeeded(s, nowMs)).length, total: syms.length };
+  }
+
+  /**
+   * While the market is closed and the broker gives no quote, show the last session's saved closing
+   * price. Never during a session: a saved price must not pass for a live one, so it is taken off.
+   */
+  applySavedPrices(stocks, nowMs = this.now()) {
+    const live = sessionLive(nowMs);
+    const day = sessionDay(nowMs);
+    for (const s of stocks) {
+      if (live) {
+        if (s.savedPrice) for (const k of ['ltp', 'prev', 'chg_pct', 'savedPrice']) delete s[k];
+        continue;
+      }
+      if (s.listSrc !== 'BROKER' || s.ltp > 0) continue;
+      const last = this.livePaths.candles(s.symbol, nowMs, 1).at(-1);
+      const before = this.radar.readSaved(s.symbol, sessionDay(Date.parse(`${day}T00:01:00+05:30`)))?.bars.filter(b => istDay(b.t * 1000) < day).at(-1);
+      if (!(last?.[4] > 0) || !(before?.c > 0)) continue;
+      Object.assign(s, { ltp: last[4], prev: before.c, chg_pct: Number(((last[4] / before.c - 1) * 100).toFixed(2)), savedPrice: true });
+    }
+  }
+
+  /** What is wrong, in words for every page, when Zerodha is logged in but its last price request brought nothing. */
+  brokerProblem() {
+    const broker = this.getBrokerClient();
+    if (!this.quotesFailed || !broker?.isConnected()) return null;
+    const code = /HTTP (\d{3})/.exec(broker.lastError || '')?.[1];
+    const what = !broker.lastError ? 'Zerodha answered without any prices.' : code ? `Zerodha is not answering (error ${code}).` : 'Zerodha is not answering.';
+    const day = new Date(`${sessionDay(this.now())}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+    const stocks = [...this.state.stocksBySymbol.values()];
+    const shown = stocks.some(s => s.savedPrice) ? `Showing saved prices from ${day}.` : stocks.some(s => s.ltp > 0) ? 'Prices may be out of date.' : 'There are no prices to show yet.';
+    return `${what} ${shown} The app keeps trying.`;
+  }
+
+  /** The live tape's candles replace each stock's detail candles, so blocks and ATR use this session. */
+  applyTapeCandles(stocks) {
+    const tags = this._brokerSourceTags();
+    for (const s of stocks) {
+      const live = this.livePaths.candles(s.symbol, Date.now(), 3);
+      if (live.length >= 2) {
+        const d = this.state.detailBySymbol.get(s.symbol) || { symbol: s.symbol };
+        this.state.detailBySymbol.set(s.symbol, { ...d, candles: live, candle_min: 3, candleSource: tags.live });
+      }
+    }
+  }
+
+  refreshFromTape() {
+    if (this.isPolling || this.stopped || !this.state.stocksBySymbol.size) return;
+    this.applyTapeCandles([...this.state.stocksBySymbol.values()]);
+    this.state.obBySymbol.clear();
+    this.recomputeFromCurrentStocks();
+    this.broadcast('state', this.getPublicState());
+  }
+
+  /**
+   * Load candles, then futures OI, and show them as they arrive. A rate limit or a failed stock is
+   * tried again on a timer: outside market hours there is no next poll to pick it up.
+   */
+  async backfill(symbols) {
+    if (this.backfilling || this.stopped) return;
+    this.backfilling = true;
+    clearTimeout(this.backfillTimer);
+    try {
+      await this.seedLivePaths(symbols);
+      this.refreshFromTape();
+      await this.seedFuturesOi(symbols);
+      this.refreshFromTape();
+    } finally {
+      this.backfilling = false;
+    }
+    const limited = this.seedRetryAt > Date.now();
+    const missing = symbols.some(s => !this.livePaths.isSeeded(s, Date.now()));
+    if ((limited || missing) && !this.stopped && this.getBrokerClient()?.isConnected()) {
+      const wait = limited ? this.seedRetryAt - Date.now() + 500 : 120000;
+      this.backfillTimer = setTimeout(() => this.backfill(symbols).catch(() => {}), wait);
+      this.backfillTimer.unref?.();
     }
   }
 
@@ -412,7 +507,9 @@ class TredyeFlowService {
       hasCredentials: this.client.hasCredentials(),
       marketProvider: this.marketProvider,
       broker: this.getBrokerClient().getStatus(),
-      upstox: this.upstox.getStatus(),
+      ...(this.zerodhaOnly ? {} : { upstox: this.upstox.getStatus() }),
+      zerodhaOnly: this.zerodhaOnly,
+      tape: this.tapeProgress(),
       zerodhaMcp: this.zerodhaMcp.getStatus(),
       lastError: this.state.lastError,
       universeSource: this.state.universeSource,
@@ -433,7 +530,9 @@ class TredyeFlowService {
   }
 
   async getOrderBlockFunnelSnapshot({ sector = 'ALL', side = 'ALL', sort = 'MAX_GAINS' } = {}) {
-    const all = this.state.allRanked || [];
+    // a stock the broker has not priced (yet) is left off the board, never shown at a made-up price
+    const listed = this.state.allRanked || [];
+    const all = listed.filter(c => Number(c.ltp) > 0);
     const secStatsMap = new Map();
     for (const c of all) {
       const sec = String(c.sector || 'OTHER').toUpperCase();
@@ -505,7 +604,8 @@ class TredyeFlowService {
       } else needFetch.push(sym);
     }
     const broker = this.getBrokerClient();
-    if (broker?.isConnected() && needFetch.length > 0) {
+    // (Zerodha: the running backfill loads these first, and its requests are paced, so do not wait here)
+    if (broker?.isConnected() && needFetch.length > 0 && !(broker.provider === 'zerodha_mcp' && this.backfilling)) {
       const batchConc = broker.provider === 'zerodha_mcp' ? 1 : 4;
       const fetched = await broker.fetchOneDayCandlesBatch(needFetch, 5, { concurrency: batchConc, ttlMs: 45000 });
       for (const [sym, bars] of fetched) candleMap.set(sym, bars);
@@ -514,10 +614,8 @@ class TredyeFlowService {
 
     const marketOpenNow = Boolean(getMarketStatus(new Date()).open);
     const formatStock = (c, idx, total, isBull) => {
-      const ltp = Number(c.ltp || 100);
-      let chg = Number(c.chgPct || 0);
-      if (isBull && chg <= 0) chg = 0.08;
-      if (!isBull && chg >= 0) chg = -0.08;
+      const ltp = Number(c.ltp);
+      const chg = Number(c.chgPct || 0);
 
       const prev = Number(c.prev || ltp / (1 + chg / 100));
       const cp = Number((ltp - prev).toFixed(2));
@@ -536,6 +634,7 @@ class TredyeFlowService {
         s: c.symbol,
         n: c.name || c.symbol,
         et: inst?.exchangeToken || null,
+        it: inst?.instrumentToken || null,
         isin: inst?.isin || null,
         sec: String(c.sector || 'OTHER').toUpperCase(),
         g: isBull ? 'bull' : 'bear',
@@ -551,7 +650,8 @@ class TredyeFlowService {
         flowSide: c.side || (isBull ? 'BULL' : 'BEAR'),
         flowAgree: dirFlow.agreeInDir,
         flowTotal: dirFlow.total,
-        flowCr: Number(c.rupeeFlowCr || 0),
+        // null until the stock has order-flow data (none in the first minutes of a session)
+        flowCr: !c.rupeeFlowCr && (c.cvd === null || c.cvd === undefined) ? null : Number(c.rupeeFlowCr || 0),
         strengthScore: dirFlow.strengthInDir,
         setupScore: computeSetupScore(c, isBull),
         obStr: Number(
@@ -625,6 +725,7 @@ class TredyeFlowService {
         quietSec: QUIET_SEC,
         universe: {
           total_stocks: stocksOut.length,
+          unpriced: listed.length - all.length,
           priced: stocksOut.length,
           bullish: bullItems.length,
           bearish: bearItems.length,
@@ -634,6 +735,7 @@ class TredyeFlowService {
           source: this.state.universeSource,
           note: this.state.universeNote,
         },
+        problem: this.brokerProblem(),
         status: 'live',
         clock: `${hh}:${mm}:${ss}`,
         el: elMinutes,
@@ -653,6 +755,7 @@ class TredyeFlowService {
         // the session the lanes and charts show: today while it trades, else the last trading session
         session: sessionDay(Date.now()),
         sessionLive: sessionLive(Date.now()),
+        tape: this.tapeProgress(),
       },
       sectors: activeSectors.length ? activeSectors : allSectors,
       stocks: stocksOut,
@@ -720,7 +823,7 @@ class TredyeFlowService {
     try {
       let orderflowData = null;
       let shardResolver = null;
-      const useDemo = forceDemo || this.demoMode || !this.client.hasCredentials();
+      const useDemo = forceDemo || this.demoMode || (!this.zerodhaOnly && !this.client.hasCredentials());
       const broker = this.getBrokerClient();
       const tags = this._brokerSourceTags();
       const keepCurrent = () => ({
@@ -732,10 +835,12 @@ class TredyeFlowService {
 
       if (!useDemo) {
         let tredyeErr = null;
-        try {
-          orderflowData = await this.client.fetchOrderFlow();
-        } catch (err) {
-          tredyeErr = err;
+        if (!this.zerodhaOnly) {
+          try {
+            orderflowData = await this.client.fetchOrderFlow();
+          } catch (err) {
+            tredyeErr = err;
+          }
         }
         if (orderflowData && !orderflowData.fromSnapshot) {
           this.state.sourceMode = 'LIVE';
@@ -755,6 +860,10 @@ class TredyeFlowService {
             this.state.authStatus = tredyeErr.status === 401 ? 'AUTH_ERROR' : 'NETWORK_ERROR';
           }
           const connected = Boolean(broker?.isConnected());
+          if (this.zerodhaOnly) {
+            this.state.authStatus = connected ? 'AUTHENTICATED' : 'AUTH_ERROR';
+            this.state.lastError = connected ? null : 'Zerodha is not connected. Log in on the Settings page.';
+          }
           const keepTredye = connected && this.state.universeSource === 'TREDYE' && this.state.stocksBySymbol.size > 0;
           const listed = connected && !keepTredye ? await this.brokerUniverse(broker) : [];
           const brokerName = broker === this.zerodhaMcp ? 'Zerodha' : 'Upstox';
@@ -770,7 +879,10 @@ class TredyeFlowService {
             };
             shardResolver = async () => null;
             this.state.sourceMode = tags.live;
-            this.setUniverseSource('BROKER', `All ${listed.length} F&O stocks from ${brokerName}: Tredye's list is unavailable (${why}).`);
+            this.setUniverseSource(
+              'BROKER',
+              `All ${listed.length} F&O stocks from ${brokerName}${this.zerodhaOnly ? '' : `: Tredye's list is unavailable (${why})`}.`
+            );
           } else if (orderflowData) {
             // the saved copy, with no broker to list the stocks instead (as before)
             this.state.sourceMode = 'LIVE';
@@ -788,7 +900,9 @@ class TredyeFlowService {
             this.state.sourceMode = 'DEMO_FALLBACK';
             this.setUniverseSource(
               'SAMPLE',
-              `Showing ${sample.orderflow.stocks.length} built-in sample stocks: Tredye's list is unavailable (${why})${
+              this.zerodhaOnly
+                ? `Showing ${sample.orderflow.stocks.length} built-in sample stocks, not live prices. Log in to Zerodha in Settings to load every F&O stock.`
+                : `Showing ${sample.orderflow.stocks.length} built-in sample stocks: Tredye's list is unavailable (${why})${
                 connected ? ` and ${brokerName} has not listed its F&O stocks yet` : ''
               }. Connect Upstox or Zerodha in Settings to load every F&O stock.`
             );
@@ -798,7 +912,7 @@ class TredyeFlowService {
             shardResolver = async () => null;
           } else {
             this.broadcast('state', this.getPublicState());
-            return { ok: false, error: why };
+            return { ok: false, error: this.state.lastError || why };
           }
         }
       } else {
@@ -829,18 +943,21 @@ class TredyeFlowService {
         }
         try {
           const quotes = await broker.fetchQuotes(stocks.map(s => s.symbol));
-          this.mergeUpstoxTicks(quotes);
+          this.quotesFailed = this.mergeUpstoxTicks(quotes) === 0;
           // live prices on the built-in sample do not make it a live list
           if (Object.keys(quotes).length > 0 && this.state.universeSource !== 'SAMPLE') {
             this.state.sourceMode = tags.live;
           }
-          if (!this.dryRun && !broker.wsConnected) {
+          // (also when the stock list changed, e.g. the full list replaced the sample after a login)
+          if (!this.dryRun && (!broker.wsConnected || broker.streamCovers?.(stocks.map(s => s.symbol)) === false)) {
             this.ensureUpstoxWebSocket(stocks.map(s => s.symbol)).catch(() => {});
           }
         } catch (err) {
           broker.lastError = err.message;
+          this.quotesFailed = true;
         }
       }
+      this.applySavedPrices(stocks);
 
       // Load intraday shard candles BEFORE scoring so each stock's ATR% is available
       const neededShards = new Set();
@@ -881,18 +998,10 @@ class TredyeFlowService {
           if (i < bullSyms.length) syms.push(bullSyms[i]);
           if (i < bearSyms.length) syms.push(bearSyms[i]);
         }
-        this.seedLivePaths(syms)
-          .then(() => this.seedFuturesOi(syms))
-          .catch(() => {});
+        this.backfill(syms).catch(() => {});
       }
       this.saveLivePaths();
-      for (const s of stocks) {
-        const live = this.livePaths.candles(s.symbol, Date.now(), 3);
-        if (live.length >= 2) {
-          const d = this.state.detailBySymbol.get(s.symbol) || { symbol: s.symbol };
-          this.state.detailBySymbol.set(s.symbol, { ...d, candles: live, candle_min: 3, candleSource: tags.live });
-        }
-      }
+      this.applyTapeCandles(stocks);
 
       this.applyTapeFlow(stocks);
       this.applyLiveOi(stocks);
@@ -1074,9 +1183,9 @@ class TredyeFlowService {
     const intervalMs = Math.max(15, Number(this.config.pollIntervalSec || 60)) * 1000;
     this.state.nextPollAt = Date.now() + intervalMs;
     this.pollTimer = setInterval(async () => {
-      this.maybeRefreshRuleTrend();
       const mkt = getMarketStatus();
-      if (mkt.open || this.shouldPollAlways()) {
+      // a failed first load is retried after hours too, or it would stay unpriced until the next open
+      if (mkt.open || this.shouldPollAlways() || (this.quotesFailed && this.getBrokerClient()?.isConnected())) {
         await this.runPollCycle();
       } else {
         this.state.nextPollAt = Date.now() + intervalMs;
@@ -1089,6 +1198,7 @@ class TredyeFlowService {
     for (const [sym, q] of Object.entries(ticks)) {
       const s = this.state.stocksBySymbol.get(sym);
       if (!s || !q || !q.ltp) continue;
+      delete s.savedPrice;
       if (q.ltp > 0) s.ltp = q.ltp;
       if (q.prev > 0) s.prev = q.prev;
       if (q.chg_pct !== undefined) s.chg_pct = q.chg_pct;
@@ -1138,7 +1248,7 @@ class TredyeFlowService {
   updateAlertOutcomes(nowMs = Date.now()) {
     const open = this.store.listTrackingOutcomes();
     if (!open.length) return 0;
-    const isLiveData = this.state.sourceMode === 'LIVE' || this.state.sourceMode === 'UPSTOX_LIVE';
+    const isLiveData = this.isLiveSourceMode();
     const pollMs = Math.max(15, Number(this.config.pollIntervalSec || 60)) * 1000;
     let changed = 0;
     for (const row of open) {
@@ -1157,55 +1267,6 @@ class TredyeFlowService {
       }
     }
     return changed;
-  }
-
-  getObRuleTrend() {
-    try {
-      return JSON.parse(fs.readFileSync(this.ruleTrendFile, 'utf8'));
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Once a session has closed and Upstox has its candles (20 minutes after 15:30), re-run the
-   * order-block backtest so /edge charts every rule up to that session. It runs as a child process:
-   * the replay is ~10 s of CPU that would otherwise stall the live feed. It only fetches the days
-   * missing from data/backtest-cache, and retries at most every 2 hours.
-   */
-  maybeRefreshRuleTrend(now = Date.now()) {
-    if (this.ruleTrendRunning || this.dryRun || this.demoMode || !this.upstox?.isConnected?.()) return false;
-    if (sessionLive(now)) return false;
-    const day = sessionDay(now);
-    if (now < sessionCloseMs(day) + 20 * 60000) return false;
-    const cur = this.getObRuleTrend();
-    if (cur && cur.to >= day) return false;
-    if (now - this.ruleTrendRunAt < 2 * 3600 * 1000) return false;
-    this.ruleTrendRunAt = now;
-    this.ruleTrendRunning = true;
-    const root = path.join(__dirname, '..', '..');
-    const args = ['--env-file-if-exists=.env', 'scripts/backtest-ob.js', '--days', '90', '--trend', this.ruleTrendFile, '--quiet'];
-    const timeout = 15 * 60000;
-    execFile(process.execPath, args, { cwd: root, timeout, maxBuffer: 16 << 20 }, (err, _stdout, stderr) => {
-      this.ruleTrendRunning = false;
-      if (err) console.warn(`[rule-trend] ${TredyeFlowService.ruleTrendFailure(err, stderr, timeout)}`);
-      else {
-        const note = TredyeFlowService.lastLine(stderr);
-        console.log(`[rule-trend] refreshed through ${this.getObRuleTrend()?.to || '?'}${note ? ` (${note})` : ''}`);
-      }
-    });
-    return true;
-  }
-
-  static lastLine(text) {
-    return String(text || '').trim().split('\n').pop().trim();
-  }
-
-  /** Why the refresh child failed: timed out, or its exit code and last stderr line (not the command line). */
-  static ruleTrendFailure(err, stderr, timeoutMs) {
-    const why = err.killed ? `timed out after ${Math.round(timeoutMs / 60000)} min` : `exit ${err.code ?? err.signal ?? '?'}`;
-    const detail = TredyeFlowService.lastLine(stderr) || String(err.message || '').split('\n')[0];
-    return `refresh failed (${why}): ${detail}`;
   }
 
   getEdgeReport({ days = 30, includeDemo = false } = {}) {
@@ -1260,6 +1321,8 @@ class TredyeFlowService {
     if (!(futures instanceof Map) || futures.size === 0) return [];
     return [...futures.keys()]
       .filter(symbol => broker.getInstrumentKey?.(symbol))
+      // index futures (NIFTY, BANKNIFTY …) have no stock behind them
+      .filter(symbol => broker.provider !== 'zerodha_mcp' || !broker.instrumentBySymbol.size || broker.instrumentBySymbol.has(broker._resolveEffectiveSymbol(symbol)))
       .sort()
       .map(symbol => {
         const prev = this.state.stocksBySymbol.get(symbol);
@@ -1358,7 +1421,7 @@ class TredyeFlowService {
             symbols: Object.keys(batch),
             marketProvider: this.marketProvider,
             broker: broker.getStatus(),
-            upstox: this.upstox.getStatus(),
+            ...(this.zerodhaOnly ? {} : { upstox: this.upstox.getStatus() }),
             zerodhaMcp: this.zerodhaMcp.getStatus(),
           });
           this.broadcast('state', this.getPublicState());
@@ -1471,7 +1534,7 @@ class TredyeFlowService {
 
   setMarketProvider(provider = 'upstox', { requireConnected = false } = {}) {
     const norm =
-      provider === 'zerodha_mcp' || provider === 'zerodha-mcp' || provider === 'zerodha'
+      this.zerodhaOnly || provider === 'zerodha_mcp' || provider === 'zerodha-mcp' || provider === 'zerodha'
         ? 'zerodha_mcp'
         : 'upstox';
     if (requireConnected && this.marketProvider !== norm) {
@@ -1634,10 +1697,12 @@ class TredyeFlowService {
       server.listen(this.port, '127.0.0.1', resolve);
     });
 
-    console.log(`🚀 Tredye Flow Alerts running at ${this.dashboardUrl}`);
+    console.log(`🚀 Tradely running at ${this.dashboardUrl}`);
 
     await this.runPollCycle();
     this.startPollLoop();
+    this.radar.start();
+    this.agent.start();
   }
 
   /**
@@ -1646,6 +1711,10 @@ class TredyeFlowService {
    * a dropped one, then stop the loops, the server and the database.
    */
   stop() {
+    this.stopped = true;
+    this.agent.stop();
+    this.radar.stop();
+    clearTimeout(this.backfillTimer);
     clearInterval(this.pollTimer);
     this.pollTimer = null;
     try {

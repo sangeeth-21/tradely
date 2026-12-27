@@ -525,10 +525,9 @@ test('Zerodha MCP endpoints, OAuth login flow, provider switching, and live poll
     const snap = await svc.getOrderBlockFunnelSnapshot({ sector: 'ALL', side: 'ALL', sort: 'MAX_GAINS' });
     assert.ok(snap.stocks.length > 0);
 
-    // Settings HTML exposes Zerodha MCP UI alongside Upstox
     const settingsHtml = await (await fetch(`${base}/app/settings`)).text();
     assert.ok(settingsHtml.includes('id="zerodhaMcpForm"'));
-    assert.ok(settingsHtml.includes('id="marketProviderSelect"'));
+    assert.ok(settingsHtml.includes('id="zerodhaLoginBtn"'));
 
     // Disconnect clears session
     const discRes = await fetch(`${base}/api/zerodha/disconnect`, { method: 'POST' });

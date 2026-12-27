@@ -69,6 +69,29 @@ class FlowStore {
         created_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS journal_trades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol TEXT NOT NULL,
+        side TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        entry REAL NOT NULL,
+        exit REAL,
+        stop REAL,
+        entry_date TEXT NOT NULL,
+        exit_date TEXT,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        symbol TEXT,
+        tag TEXT,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -162,6 +185,9 @@ class FlowStore {
     const alertCols = new Set(this.db.prepare('PRAGMA table_info(alerts)').all().map(c => c.name));
     if (!alertCols.has('sector')) this.db.exec('ALTER TABLE alerts ADD COLUMN sector TEXT');
     if (!alertCols.has('source_mode')) this.db.exec('ALTER TABLE alerts ADD COLUMN source_mode TEXT');
+    const tradeCols = new Set(this.db.prepare('PRAGMA table_info(journal_trades)').all().map(c => c.name));
+    if (!tradeCols.has('target')) this.db.exec('ALTER TABLE journal_trades ADD COLUMN target REAL');
+    if (!tradeCols.has('setup')) this.db.exec("ALTER TABLE journal_trades ADD COLUMN setup TEXT NOT NULL DEFAULT ''");
   }
 
   insertAlert(alert) {
@@ -435,6 +461,24 @@ class FlowStore {
     return this.db.prepare(`SELECT symbol, until_at AS untilAt, created_at AS createdAt FROM snoozes ORDER BY until_at ASC`).all();
   }
 
+  listNotes(kind, limit = 200) {
+    return this.db
+      .prepare(`SELECT id, kind, symbol, tag, text, created_at AS at FROM notes WHERE kind = ? ORDER BY id DESC LIMIT ?`)
+      .all(kind, limit)
+      .map(r => ({ ...r }));
+  }
+
+  addNote({ kind, symbol, tag, text }, nowMs = Date.now()) {
+    const r = this.db
+      .prepare(`INSERT INTO notes (kind, symbol, tag, text, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(kind, symbol, tag, text, nowMs);
+    return Number(r.lastInsertRowid);
+  }
+
+  deleteNote(id) {
+    return this.db.prepare(`DELETE FROM notes WHERE id = ?`).run(id).changes > 0;
+  }
+
   getSavedSettings() {
     const row = this.db.prepare(`SELECT value FROM settings WHERE key = 'config'`).get();
     if (!row) return null;
@@ -450,6 +494,20 @@ class FlowStore {
       INSERT INTO settings (key, value) VALUES ('config', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(JSON.stringify(configObj));
+  }
+
+  getSetting(key) {
+    try {
+      return JSON.parse(this.db.prepare(`SELECT value FROM settings WHERE key = ?`).get(key)?.value ?? 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  setSetting(key, value) {
+    this.db
+      .prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+      .run(key, JSON.stringify(value));
   }
 
   upsertTrackerItem({

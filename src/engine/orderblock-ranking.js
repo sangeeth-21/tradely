@@ -1,5 +1,7 @@
 'use strict';
 
+const { findSetups, activeAt, setupLevels } = require('./zone-setups');
+
 const IST_OFFSET_MS = 5.5 * 3600 * 1000;
 
 function round2(n) {
@@ -18,7 +20,17 @@ function istBarDate(bar) {
   return '';
 }
 
-function buildOrderBlockRealData(rawBars, { isBull, ltp, prevClose, quoteDate } = {}) {
+function barStartMs(bar) {
+  const ts = Number(bar?.ts);
+  return Number.isFinite(ts) && ts > 0 ? ts : Date.parse(bar?.iso || '');
+}
+
+/**
+ * The chart, zone and levels of one stock, from its session's 5-minute candles (see zone-setups.js for
+ * the rules). When no block is intact the candles are still returned, with `nz: 1`: the levels then only
+ * size the chart, and the page must not show them.
+ */
+function buildOrderBlockRealData(rawBars, { isBull, ltp, prevClose, quoteDate, nowMs = Date.now() } = {}) {
   if (!Array.isArray(rawBars) || rawBars.length < 2) return null;
   const lastRaw = rawBars[rawBars.length - 1];
   const lastBarDate = istBarDate(lastRaw);
@@ -45,6 +57,10 @@ function buildOrderBlockRealData(rawBars, { isBull, ltp, prevClose, quoteDate } 
   ) {
     return null;
   }
+
+  // zones read finished candles only; the last one may still be forming (and takes the live price below)
+  const forming = barStartMs(lastRaw) + 5 * 60000 > nowMs;
+  const done = bars.slice(0, forming ? n - 1 : n).map(b => ({ ...b }));
 
   bars[n - 1].c = live;
   bars[n - 1].h = Math.max(bars[n - 1].h, live);
@@ -88,130 +104,103 @@ function buildOrderBlockRealData(rawBars, { isBull, ltp, prevClose, quoteDate } 
   const rangeFallback = Math.max((dayH - dayL) / 10, live * 0.003);
   const atr = Math.max(0.05, round2(rawAtr > 0 ? rawAtr : rangeFallback));
 
-  // Find strongest directional displacement candle and its base Order Block candle
-  let bestScore = -Infinity;
-  let kB = Math.max(0, Math.min(n - 3, Math.floor(n * 0.55)));
-  const maxIdx = Math.max(1, n - 2);
-  for (let i = 1; i <= maxIdx; i++) {
-    const disp = isBull ? bars[i].c - bars[i].o : bars[i].o - bars[i].c;
-    const nextDisp = i + 1 < n ? (isBull ? bars[i + 1].c - bars[i + 1].o : bars[i + 1].o - bars[i + 1].c) : 0;
-    const base = bars[i - 1];
-    const oppositeBonus = (isBull ? base.c <= base.o : base.c >= base.o) ? atr * 0.35 : 0;
-    const recencyBonus = (i / n) * atr * 0.25;
-    const score = disp + Math.max(0, nextDisp) * 0.5 + oppositeBonus + recencyBonus;
-    if (score > bestScore) {
-      bestScore = score;
-      kB = i - 1;
-    }
-  }
-  kB = Math.max(0, Math.min(n - 2, kB));
-
-  let obLo = bars[kB].l;
-  let obHi = bars[kB].h;
-  if (obHi - obLo < atr * 0.15) {
-    const mid = (obLo + obHi) / 2;
-    obLo = mid - atr * 0.15;
-    obHi = mid + atr * 0.15;
-  }
-
-  // Morning breakout / origin block if earlier displacement exists
-  let kub = -1;
-  let kO = -1;
-  const earlyEnd = Math.min(kB - 2, Math.floor(n * 0.45));
-  if (earlyEnd >= 2) {
-    let earlyBest = 0;
-    for (let i = 1; i <= earlyEnd; i++) {
-      const d = isBull ? bars[i].c - bars[i].o : bars[i].o - bars[i].c;
-      if (d > earlyBest) {
-        earlyBest = d;
-        kub = i;
-      }
-    }
-    if (kub >= 1) {
-      for (let j = kub - 1; j >= Math.max(0, kub - 6); j--) {
-        if (isBull ? bars[j].c < bars[j].o : bars[j].c > bars[j].o) {
-          kO = j;
-          break;
-        }
-      }
-    }
-  }
-
-  // Pullback / retest candle after kB nearest the zone
-  let kd = n - 1;
-  let nearestDist = Infinity;
-  for (let i = kB + 2; i < n; i++) {
-    const dist = isBull ? Math.abs(bars[i].l - obHi) : Math.abs(bars[i].h - obLo);
-    if (dist <= nearestDist) {
-      nearestDist = dist;
-      kd = i;
-    }
-  }
-
-  // Fair-value gap right after kB if present
-  let f = [0, 0, -1, kd];
-  if (kB + 2 < n) {
-    if (isBull && bars[kB + 2].l > bars[kB].h) {
-      f = [round2(bars[kB].h), round2(bars[kB + 2].l), kB + 1, kd];
-    } else if (!isBull && bars[kB + 2].h < bars[kB].l) {
-      f = [round2(bars[kB + 2].h), round2(bars[kB].l), kB + 1, kd];
-    }
-  }
-
+  const setups = findSetups(done, isBull);
+  const cur = activeAt(setups, done.length - 1);
   const vwapEnd = w[n - 1] || round2(live);
-  const zW = obHi - obLo;
-  const eLo = round2(obLo);
-  const eHi = round2(obHi);
-  const E = round2((obLo + obHi) / 2);
-  const spanCap = Math.max(atr * 3.2, (dayH - dayL) * 0.55, zW * 2.5);
-
-  let SL;
-  let T1;
-  let T2;
-  let oppLo;
-  let oppHi;
-  if (isBull) {
-    SL = round2(obLo - Math.max(atr * 0.4, zW * 0.22));
-    const R = Math.max(E - SL, atr * 0.5);
-    const rawT1 = Math.max(live + atr * 0.35, E + R * 1.45);
-    const rawT2 = Math.max(dayH + atr * 0.35, E + R * 2.35);
-    T1 = round2(Math.min(rawT1, dayH + spanCap * 0.55));
-    T2 = round2(Math.min(Math.max(rawT2, T1 + atr * 0.3), Math.max(dayH, live) + spanCap * 0.8));
-    oppLo = round2(T2 - atr * 0.35);
-    oppHi = round2(T2 + atr * 0.25);
-  } else {
-    SL = round2(obHi + Math.max(atr * 0.4, zW * 0.22));
-    const R = Math.max(SL - E, atr * 0.5);
-    const rawT1 = Math.min(live - atr * 0.35, E - R * 1.45);
-    const rawT2 = Math.min(dayL - atr * 0.35, E - R * 2.35);
-    T1 = round2(Math.max(rawT1, dayL - spanCap * 0.55));
-    T2 = round2(Math.max(Math.min(rawT2, T1 - atr * 0.3), Math.min(dayL, live) - spanCap * 0.8));
-    oppLo = round2(T2 - atr * 0.25);
-    oppHi = round2(T2 + atr * 0.35);
-  }
-
-  return {
-    z: [eLo, eHi],
-    e: [eLo, eHi, E],
-    sl: SL,
-    t: [T1, T2],
-    op: [oppLo, oppHi],
+  const chart = { iv: 5, o, h, l, c, v, w };
+  const base = {
     a: atr,
     hl: [round2(Math.max(dayH, prevClose || dayH)), round2(Math.min(dayL, prevClose || dayL))],
     vw: vwapEnd,
-    k: {
-      iv: 5,
-      o,
-      h,
-      l,
-      c,
-      v,
-      w,
-      b: kB,
-      g: kO,
-      u: kub,
-      f,
-    },
+  };
+
+  if (!cur) {
+    const lo = round2(dayL);
+    const hi = round2(dayH);
+    const [sl, t2] = isBull ? [lo, hi] : [hi, lo];
+    return {
+      ...base,
+      nz: 1,
+      z: [lo, hi],
+      e: [lo, hi, round2(live)],
+      sl,
+      t: [t2, t2],
+      op: [t2, t2],
+      k: { ...chart, b: -1, g: -1, u: -1, f: [0, 0, -1, n - 1] },
+    };
+  }
+
+  const opposite = findSetups(done, !isBull);
+  // a setup's levels as they stood after candle `at`
+  const levelsAt = (setup, at, price, dayExtreme) =>
+    setupLevels(done.slice(0, at + 1), setup, isBull, { price, dayExtreme, opposing: activeAt(opposite, at) });
+  const extremeAt = at => {
+    const seen = done.slice(0, at + 1);
+    return isBull ? Math.max(...seen.map(x => x.h)) : Math.min(...seen.map(x => x.l));
+  };
+  const histEntry = (setup, s, lv, end) => ({
+    s,
+    b: setup.base,
+    zl: round2(setup.bot),
+    zh: round2(setup.top),
+    el: round2(setup.bot),
+    eh: round2(setup.top),
+    E: round2(lv.zone),
+    SL: round2(lv.wrong),
+    T1: round2(lv.next[0]),
+    T2: round2(lv.next[1]),
+    end,
+  });
+
+  // every stretch of the session a setup was the current one, each at the levels it last had
+  const runs = [];
+  for (let i = 0; i < done.length; i++) {
+    const act = activeAt(setups, i);
+    const last = runs[runs.length - 1];
+    if (last && last.setup === act) last.to = i;
+    else runs.push({ setup: act, from: i, to: i });
+  }
+  const k = runs.pop();
+  const hist = runs
+    .filter(r => r.setup)
+    .map(r => histEntry(r.setup, Math.min(r.from + 1, n - 1), levelsAt(r.setup, r.to, done[r.to].c, extremeAt(r.to)), Math.min(r.to + 2, n)));
+  const lv = levelsAt(cur, done.length - 1, live, isBull ? dayH : dayL);
+  hist.push(histEntry(cur, Math.min(k.from + 1, n - 1), lv, n));
+
+  // the fair-value gap the break left, if any, open until price first came back to the block
+  const kB = cur.base;
+  let f = [0, 0, -1, n - 1];
+  for (let i = kB + 1; i < cur.breakIdx; i++) {
+    const lo = isBull ? done[i - 1].h : done[i + 1].h;
+    const hi = isBull ? done[i + 1].l : done[i - 1].l;
+    if (hi <= lo) continue;
+    let fill = n - 1;
+    for (let j = i + 2; j < n; j++) {
+      if (isBull ? bars[j].l <= lo : bars[j].h >= hi) {
+        fill = j;
+        break;
+      }
+    }
+    f = [round2(lo), round2(hi), i, fill];
+    break;
+  }
+
+  const eLo = round2(cur.bot);
+  const eHi = round2(cur.top);
+  const [T1, T2] = lv.next.map(round2);
+  const pad = round2(atr * 0.3);
+  return {
+    ...base,
+    z: [eLo, eHi],
+    e: [eLo, eHi, round2(lv.zone)],
+    sl: round2(lv.wrong),
+    t: [T1, T2],
+    // how many of the two levels ahead are projected, because no untested high (low) is left there
+    pj: lv.projected,
+    // times price has come back to the block since it formed
+    rt: cur.retests,
+    op: [round2(T2 - pad), round2(T2 + pad)],
+    k: { ...chart, b: kB, g: -1, u: cur.breakIdx, f, hist },
   };
 }
 

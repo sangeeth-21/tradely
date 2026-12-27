@@ -20,6 +20,20 @@
 
   feed.chart = function () { return Promise.resolve(null); };
 
+  // with nothing to draw yet, the page says why instead of staying blank
+  function note(text) {
+    if (typeof document === "undefined" || !document.getElementById) return;
+    var box = document.getElementById("obWaiting");
+    if (!text) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "obWaiting";
+      box.setAttribute("role", "status");
+      document.body.appendChild(box);
+    }
+    box.textContent = text;
+  }
+
   var busy = false;
   function load(opts) {
     if (opts) {
@@ -39,6 +53,8 @@
       })
       .then(function (d) {
         feed.at = Date.now();
+        feed.failed = false;
+        note(d && !(d.stocks && d.stocks.length) && !feed.data ? ((d.meta || {}).problem || "Waiting for live prices. " + (((d.meta || {}).universe || {}).note || "")) : "");
         if (!d || !d.stocks || !d.stocks.length) return;
         if (!feed.data) {
           feed.data = d;
@@ -48,14 +64,18 @@
           feed.onUpdate(d);
         }
       })
-      .catch(function (err) { console.warn("OBF_FEED load error:", err); })
+      .catch(function (err) {
+        console.warn("OBF_FEED load error:", err);
+        feed.failed = true;
+        if (!feed.data) note("Cannot reach the local server. Retrying…");
+      })
       .then(function () { busy = false; });
   }
 
   feed.load = load;
   load();
 
-  // Real-time SSE subscription to local server poll cycle & Upstox connection state
+  // Real-time SSE subscription to local server poll cycle & Zerodha connection state
   if (!PEEK && typeof EventSource !== "undefined") {
     try {
       var es = new EventSource("/api/events");
@@ -73,9 +93,8 @@
           }
           if (st && st.lastPollAt && st.lastPollAt !== lastPoll) feed.dataAt = Date.now();
           if (broker) {
-            var liveLabel = broker.provider === "zerodha_mcp" ? "MCP LIVE" : "WS LIVE";
             feed.status = {
-              state: broker.tokenExpired ? "EXPIRED" : broker.wsConnected ? liveLabel : "LIVE",
+              state: broker.tokenExpired ? "EXPIRED" : "LIVE",
               mode: broker.wsConnected ? "ws" : "rest",
               tokenExpired: Boolean(broker.tokenExpired),
             };

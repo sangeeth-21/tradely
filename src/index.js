@@ -11,6 +11,7 @@ const {
 if (require.main === module) {
   const args = new Set(process.argv.slice(2));
   const service = new TredyeFlowService({
+    zerodhaOnly: true,
     demo: args.has('--demo'),
     dryRun: args.has('--dry-run'),
   });

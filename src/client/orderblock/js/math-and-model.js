@@ -129,6 +129,9 @@ function obLv(k, side, long) {
 }
 /* real order-block setups: detected on the server from the live 5-minute candles (x = levels for every
    contender, x.k = the candle tape for the six picks). Without x a stock keeps the page's own model. */
+// a stock whose levels may be shown: real candles with an intact order block (or the labelled sample)
+function obHasZone(s) { return !!(s.L && !s.noZone); }
+function obNoZoneText(s) { return s.x && s.x.k ? 'NO INTACT ORDER BLOCK' : 'WAITING FOR CANDLES'; }
 function obLevels(x) {
   const op = x.op || [x.t[1], x.t[1]];
   const L = { obLo: x.z[0], obHi: x.z[1], eLo: x.e[0], eHi: x.e[1], E: x.e[2], SL: x.sl, T1: x.t[0], T2: x.t[1], oppLo: op[0], oppHi: op[1] };
@@ -157,7 +160,7 @@ function obTape(k) {
 function obCandles(s) {
   const k = s.x.k, n = Math.min(k.c.length, C5N), off = C5N - n, pad = a => new Array(off).fill(NaN).concat(a.slice(-n));
   const at = i => i >= 0 ? i + off : -99, f = k.f && k.f.length === 4 ? k.f : null;
-  const hist = k.hist && k.hist.length ? k.hist.map(e => Object.assign({}, e, { s: e.s + off, b: at(e.b) })) : null;
+  const hist = k.hist && k.hist.length ? k.hist.map(e => Object.assign({}, e, { s: e.s + off, b: at(e.b), end: e.end === undefined ? undefined : e.end + off })) : null;
   return { o: pad(k.o), h: pad(k.h), l: pad(k.l), c: pad(k.c), vol: pad(k.v), real: true, n, off, iv: k.iv || 5, hist,
     kB: at(k.b), kO: at(k.g), kub: at(k.u), fvg: f ? [f[0], f[1]] : [0, 0], kF: f ? at(f[2]) : -99, kd: f && f[3] >= 0 ? at(f[3]) : C5N - 1 };
 }
@@ -170,7 +173,7 @@ function obCandles(s) {
 function obRuns(C) {
   const R = [];
   C.hist.forEach(e => { const r = R[R.length - 1]; if (r && r.b === e.b) r.v = e; else R.push({ b: e.b, s0: e.s, v: e }); });
-  R.forEach((r, i) => { r.s1 = i < R.length - 1 ? R[i + 1].s0 : C5N; r.cur = i === R.length - 1; });
+  R.forEach((r, i) => { r.s1 = i < R.length - 1 ? Math.min(R[i + 1].s0, r.v.end || C5N) : C5N; r.cur = i === R.length - 1; });
   return R;
 }
 // under the candles: each setup's block, zone and level lines over its own stretch of the session
@@ -482,6 +485,10 @@ function buildModel(D) {
   const bySym = {}; stocks.forEach(s => bySym[s.s] = s);
   const secMap = {}; D.sectors.forEach(x => secMap[x.sec] = x);
   M.bySym = bySym; M.secMap = secMap; M.stocks = stocks;
+  // a live list (anything but the built-in sample): what the feed has not sent is left out, never modelled
+  const src = D.meta && D.meta.universe && D.meta.universe.source;
+  M.live = !!src && src !== 'SAMPLE';
+  stocks.forEach(s => { s.noZone = !!(s.x && s.x.nz) || (M.live && !(s.x && s.x.k)); });
 
   /* ---- lanes / ranks ---- */
   const lanes = stocks.slice().sort((a, b) => b.p - a.p);
@@ -608,6 +615,8 @@ function buildModel(D) {
   let nReal = 0;
   stocks.forEach(s => { const r = obRealPct(s); if (r) { s.pctReal = r; s.pct = Float64Array.from(r); nReal++; } });
   M.realLanes = nReal;
+  // no candles yet: a straight line from the previous close to the live %, not an invented path
+  if (M.live) stocks.forEach(s => { if (!s.pctReal) s.pct = Float64Array.from({ length: NT + 1 }, (_, t) => s.c * t / NT); });
 
   /* ---- price paths ---- */
   stocks.forEach(s => {
@@ -640,7 +649,7 @@ function buildModel(D) {
   /* ---- last-leg sculpt ---- */
   stocks.forEach(s => {
     if (s.event) return;
-    if (!s.sel) { s.ub = s.tb || 0.35; s.kOB = 18; return; }
+    if (!s.sel || M.live) { s.ub = s.tb || 0.35; s.kOB = 18; return; }
     const L = s.L, r = rng(s.s, 'sculpt');
     const ubT = (s.ub + 0.05) * NT;
     const kMin = Math.max(16, Math.ceil((ubT + 42) / 15));
@@ -738,7 +747,7 @@ function buildModel(D) {
     s._oiMag = mag;
     // Δ: the feed's real rupee order flow (crore) when present; the modelled value only as a fallback
     s.deltaReal = typeof s.flowCr === 'number';
-    s.delta = s.deltaReal ? s.flowCr : Math.sign(s.c) * s.w * 12000 * (0.5 + Math.abs(s.c));
+    s.delta = s.deltaReal ? s.flowCr : M.live ? 0 : Math.sign(s.c) * s.w * 12000 * (0.5 + Math.abs(s.c));
   });
   const setOI = s => {
     // real OI change when the feed has it; otherwise the modelled magnitude, flagged so the readout can say so

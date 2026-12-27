@@ -275,63 +275,46 @@ function runSettingsPage(state, routes = {}) {
   return { node, requests, settle, tick: () => ticker && ticker() };
 }
 
-const upstoxState = upstox => ({
-  upstox: { configured: true, hasApiKey: true, hasToken: true, connected: true, tokenType: 'analytics', expiresInDays: 333, ...upstox },
-  zerodhaMcp: { configured: true, connected: false, hasToken: false },
-  marketProvider: 'upstox',
+const zerodhaState = (z = {}, extra = {}) => ({
+  zerodhaMcp: { configured: true, hasToken: true, connected: true, futuresLive: 440, user: { userName: 'Test User' }, ...z },
+  tape: { ready: 100, total: 220 },
   config: { pollIntervalSec: 60, topN: 5, minAgree: 4, obProximityPct: 0.5, confirmPolls: 2, minPrice: 0, watchlist: [], ignoreSymbols: [] },
+  ...extra,
 });
 
-test('Settings shows a live feed that Upstox is refusing, and recovers on the next refresh', async () => {
-  let upstox = {
-    wsConnected: false,
-    wsError: 'Upstox refused the live feed (HTTP 403)',
-    wsErrorSince: Date.parse('2026-12-16T15:28:27+05:30'),
-    wsRetryAt: Date.parse('2026-12-16T15:43:27+05:30'),
-  };
-  const page = runSettingsPage(() => upstoxState(upstox));
+test('Settings shows the Zerodha connection, a request limit and a signed-out session', async () => {
+  let z = { lastError: 'Zerodha MCP rate limited (HTTP 429)' };
+  const page = runSettingsPage(() => zerodhaState(z));
   await page.settle();
-  const badge = page.node('upstoxStatusBadge');
-  const meta = page.node('upstoxTokenMeta');
-  assert.strictEqual(badge.textContent, 'Connected · 1-Year Analytics Token · Live feed down');
-  assert.strictEqual(badge.className, 'status-pill warn');
-  assert.match(meta.textContent, /Live feed down: Upstox refused the live feed \(HTTP 403\) since 16 Dec 2026, 03:28 pm IST\. Upstox refuses it while all of your account’s feed connections \(2, or 5 with Upstox Plus, across every app and script\) are in use\. Prices still update on every poll; next try at 03:43 pm IST\.$/);
-  assert.strictEqual(meta.className, 'help-text is-err');
-  // Zerodha never set up: neutral, not an amber "Configured" (the hosted URL is only a default)
-  assert.strictEqual(page.node('zerodhaStatusBadge').textContent, 'Not connected');
-  assert.strictEqual(page.node('zerodhaStatusBadge').className, 'status-pill');
+  const badge = page.node('zerodhaStatusBadge');
+  assert.strictEqual(badge.textContent, 'Connected · Test User');
+  assert.strictEqual(badge.className, 'status-pill ok');
+  assert.match(page.node('zerodhaFeed').textContent, /^220 stocks and 440 futures priced · charts loaded for 100 of 220 · waiting for Zerodha/);
 
-  // the periodic refresh picks up the recovery without touching a rule being edited
   page.node('cfgTopN').value = '9';
-  page.node('marketProviderSelect').value = 'zerodha_mcp';
-  upstox = { wsConnected: true, wsError: null };
+  z = { connected: false, authFailed: true };
   await page.tick();
   await page.settle();
-  assert.strictEqual(badge.textContent, 'Connected · 1-Year Analytics Token · WS Live');
-  assert.strictEqual(badge.className, 'status-pill ok');
-  assert.doesNotMatch(meta.textContent, /Live feed down/);
+  assert.strictEqual(badge.textContent, 'Signed out · Log in again');
+  assert.strictEqual(badge.className, 'status-pill err');
+  assert.match(page.node('zerodhaMeta').textContent, /prices have stopped/);
+  assert.strictEqual(page.node('zerodhaFeed').textContent, '');
   assert.strictEqual(page.node('cfgTopN').value, '9', 'an unsaved edit survives the refresh');
-  assert.strictEqual(page.node('marketProviderSelect').value, 'zerodha_mcp');
 });
 
-test('Settings says why a rules save or a provider switch was refused', async () => {
-  const page = runSettingsPage(() => upstoxState({ wsConnected: true }), {
+test('Settings says why a rules save or a login was refused', async () => {
+  const page = runSettingsPage(() => zerodhaState({ connected: false, hasToken: false }), {
     '/api/settings': () => [400, { ok: false, error: 'topN must be a number' }],
-    '/api/provider': () => [400, { ok: false, error: 'Zerodha Kite MCP is not connected: click Login via Kite MCP, then Verify & Activate MCP.' }],
+    '/api/zerodha/login': () => [400, { ok: false, error: 'login refused' }],
   });
   await page.settle();
-
   await page.node('rulesForm').fire('submit');
-  const rulesMsg = page.node('rulesStatusMsg');
-  assert.strictEqual(rulesMsg.textContent, 'Rules not saved: topN must be a number.');
-  assert.strictEqual(rulesMsg.className, 'form-status err');
+  assert.strictEqual(page.node('rulesStatusMsg').textContent, 'Rules not saved: topN must be a number.');
+  assert.strictEqual(page.node('rulesStatusMsg').className, 'form-status err');
   assert.ok(!page.requests.some(r => r.url === '/api/poll'), 'no refresh after a refused save');
 
-  page.node('marketProviderSelect').value = 'zerodha_mcp';
-  await page.node('switchProviderBtn').fire('click');
-  await page.settle();
-  const zMsg = page.node('zerodhaStatusMsg');
-  assert.match(zMsg.textContent, /^Zerodha Kite MCP is not connected/);
-  assert.strictEqual(zMsg.className, 'form-status err');
-  assert.strictEqual(page.node('marketProviderSelect').value, 'upstox', 'dropdown put back to the active provider');
+  assert.strictEqual(page.node('zerodhaLoginBtn').textContent, 'Log in with Zerodha');
+  await page.node('zerodhaLoginBtn').fire('click');
+  assert.strictEqual(page.node('zerodhaStatusMsg').textContent, 'login refused');
+  assert.strictEqual(page.node('zerodhaStatusMsg').className, 'form-status err');
 });

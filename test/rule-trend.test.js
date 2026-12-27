@@ -69,24 +69,3 @@ test('verdicts weigh the gap against its noise', () => {
   assert.strictEqual(verdict(s(side(-0.1), side(0)), s(side(-0.2), side(0))), 'no-edge');
   assert.strictEqual(verdict(s(side(0.3), side(0)), s(side(0.2, MIN_N - 1), side(0))), 'thin');
 });
-
-test('the after-close refresh only runs once a session has closed and its data is missing', () => {
-  const { TredyeFlowService } = require('../src/service/flow-service');
-  const run = TredyeFlowService.prototype.maybeRefreshRuleTrend;
-  const ist = (d, h, m) => Date.parse(`${d}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00+05:30`);
-  const svc = (trendTo, extra = {}) => ({
-    upstox: { isConnected: () => true },
-    getObRuleTrend: () => (trendTo ? { to: trendTo } : null),
-    ruleTrendRunAt: 0,
-    ruleTrendRunning: false,
-    ...extra,
-  });
-  // Monday 14 Dec 2026
-  assert.strictEqual(run.call(svc('2026-12-11'), ist('2026-12-14', 13, 0)), false, 'market open');
-  assert.strictEqual(run.call(svc('2026-12-11'), ist('2026-12-14', 15, 40)), false, 'before Upstox has the day');
-  assert.strictEqual(run.call(svc('2026-12-14'), ist('2026-12-14', 18, 0)), false, 'already current');
-  assert.strictEqual(run.call(svc('2026-12-11', { ruleTrendRunning: true }), ist('2026-12-14', 18, 0)), false, 'already running');
-  assert.strictEqual(run.call(svc('2026-12-11', { ruleTrendRunAt: ist('2026-12-14', 17, 0) }), ist('2026-12-14', 18, 0)), false, 'tried within 2 h');
-  assert.strictEqual(run.call(svc('2026-12-11', { upstox: { isConnected: () => false } }), ist('2026-12-14', 18, 0)), false, 'no Upstox');
-  assert.strictEqual(run.call(svc('2026-12-11', { demoMode: true }), ist('2026-12-14', 18, 0)), false, 'demo');
-});

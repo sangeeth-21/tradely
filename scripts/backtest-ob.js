@@ -237,7 +237,7 @@ async function main() {
   const lastDay = lastClosedSession(toMs);
 
   const symbols = await universe();
-  const providerArg = String(arg('provider', process.env.MARKET_DATA_PROVIDER || 'upstox')).toLowerCase();
+  const providerArg = String(arg('provider', process.env.MARKET_DATA_PROVIDER || 'zerodha_mcp')).toLowerCase();
   const useZerodha =
     providerArg === 'zerodha-mcp' || providerArg === 'zerodha_mcp' || providerArg === 'zerodha';
   // a request that stalls (seen right after the close) fails and is retried, rather than hanging

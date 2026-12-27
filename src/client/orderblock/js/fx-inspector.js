@@ -660,7 +660,7 @@ function inspectorHTML(s) {
   const stale = obFlowStaleDay();
   // when the server rebuilt POC / CVD / buy % from today's tape, the flow and the signals are live
   const flowLive = obMeta().flowSource === 'UPSTOX_TAPE' || obMeta().flowSource === 'ZERODHA_MCP_TAPE';
-  // OI change and build-up from the stock's own futures (near + next month), live from Upstox
+  // OI change and build-up from the stock's own futures (near + next month), live from Zerodha
   const oiLive = !!(s.f && typeof s.f.oiN === 'number');
   const st = v => (stale && !oiLive ? `<span class="stale">${v}</span>` : v);
   const stF = v => (stale && !flowLive ? `<span class="stale">${v}</span>` : v);
@@ -676,11 +676,15 @@ function inspectorHTML(s) {
   // side); for the rest the page would have to invent them, so it says so instead
   if (L && !s.event && !s.x) {
     rows += `<div class="row note full"><span class="k">levels</span><span style="color:var(--ink-3)">order-block levels only for the top 20 per side</span></div>`;
+  } else if (L && s.noZone) {
+    rows += `<div class="row note full"><span class="k">OB</span><span style="color:var(--ink-3)">no intact order block right now: none formed, or price closed through it</span></div>`;
   } else if (L) {
     rows += `<div class="row"><span class="k">OB</span><span>${inr(L.obLo)}–${inr(L.obHi)}</span></div>`;
     rows += `<div class="row"><span class="k">Z/${obLv('SL', s.side)}</span><span>${inr(L.E)} · <span style="color:var(--amber)">${inr(L.SL)}</span></span></div>`;
     rows += `<div class="row"><span class="k">${obLv('T1', s.side)}/${obLv('T2', s.side)}</span><span><span style="color:rgb(${SCHI[s.side]})">${inr(L.T1)} · ${inr(L.T2)}</span>${two ? '' : ' · 1:' + L.rr.toFixed(1)}</span></div>`;
     if (two) rows += `<div class="row"><span class="k">R:R</span><span>1:${L.rr.toFixed(1)}</span></div>`;
+    if (s.x && s.x.rt !== undefined) rows += `<div class="row"><span class="k">retest</span><span>${s.l >= L.obLo && s.l <= L.obHi ? 'at the zone now' : s.x.rt ? 'back ' + s.x.rt + '×' : 'none yet'}</span></div>`;
+    if (s.x && s.x.pj) rows += `<div class="row src"><span>${s.x.pj > 1 ? `${obLv('T1', s.side)} and ${obLv('T2', s.side)} are` : `${obLv('T2', s.side)} is`} projected: no untested ${s.side > 0 ? 'high' : 'low'} left there today</span></div>`;
     // the pick rule, spelled out: top 3 per side, no event names, at most 2 per sector
     const picks = s.side > 0 ? M.buyPicks : M.sellPicks;
     let st;
@@ -692,7 +696,7 @@ function inspectorHTML(s) {
     rows += `<div class="row"><span class="k">gate</span><span style="color:var(--ink-3)">below cut · no signal</span></div>`;
   } else rows += `<div class="row"><span class="k">status</span><span style="color:var(--amber)">EVENT RISK · NO TRADE</span></div>`;
   rows += '</div>';
-  rows += `<div class="row src"><span>${s.pctReal ? 'Path: real 3-min candles' : 'Path: modelled (no candles yet)'}</span></div>`;
+  rows += `<div class="row src"><span>${s.pctReal ? 'Path: real 3-min candles' : M.live ? 'No candles yet: the line only joins the previous close to the live price' : 'Path: modelled (sample)'}</span></div>`;
   return `<div class="h"><div class="mg" style="background:linear-gradient(135deg,${s.event ? '#6b4a10' : sideCol(s.side, 'Deep')},#0A0F17)">${monogram(s)}</div><div><div class="t">${s.s}</div><div class="n">${s.n} · ${s.sec}</div></div></div>${rows}`;
 }
 function inspectorSpark(parent, s, w, scale, h = 24, cls = '') {
@@ -838,14 +842,11 @@ let _toastStartedAt = 0;
 let _toastBound = false;
 let _lastAnnouncedMsg = '';
 
-function buildUpstoxTradeUrl(s) {
-  if (s && s.et) {
-    return `https://pro.upstox.com/chart?chartSegment=NSE_EQ&chartToken=${encodeURIComponent(String(s.et))}`;
-  }
-  if (s && s.isin) {
-    return `https://upstox.com/stocks/stock/${encodeURIComponent(String(s.isin))}/`;
-  }
-  return 'https://pro.upstox.com/';
+function buildKiteUrl(s) {
+  // Kite's own chart page: exchange / segment / symbol / instrument token
+  return s && s.it
+    ? `https://kite.zerodha.com/markets/ext/chart/web/tvc/NSE/${encodeURIComponent(s.s)}/${encodeURIComponent(String(s.it))}`
+    : 'https://kite.zerodha.com/';
 }
 
 function flashCardAttr(cardEl, attr, durationMs = 1300) {
@@ -978,7 +979,7 @@ function handleCopyResult(ok, sym, cardEl) {
       kind: 'copy',
       ico: '✓',
       msg: `Copied ${sym}`,
-      sub: 'Paste in broker · ⌘+Click opens Upstox',
+      sub: 'Paste in broker · ⌘+Click opens Kite',
     });
   } else {
     flashCardAttr(cardEl, 'data-copy-err', 1300);
@@ -1009,16 +1010,16 @@ async function copyStockCode(sym, cardEl) {
   handleCopyResult(ok, code, cardEl);
 }
 
-function openUpstoxStockTab(s, cardEl) {
+function openKiteStockTab(s, cardEl) {
   if (!s || !s.s || s._anchor) return;
-  const url = buildUpstoxTradeUrl(s);
+  const url = buildKiteUrl(s);
   window.open(url, '_blank', 'noopener,noreferrer');
   flashCardAttr(cardEl, 'data-opened', 1400);
   showActionToast({
     kind: 'open',
     ico: '↗',
-    msg: `Opening ${s.s} in Upstox`,
-    sub: s.et ? 'Upstox Pro chart & order pad' : (s.isin ? 'Upstox stock page' : 'Upstox Pro'),
+    msg: `Opening ${s.s} in Kite`,
+    sub: s.it ? 'Zerodha Kite chart' : 'Zerodha Kite',
     durationMs: 2800,
   });
 }
@@ -1125,7 +1126,7 @@ function bindInteractions() {
       if (s && !s._anchor) {
         if (e.metaKey) {
           e.preventDefault();
-          openUpstoxStockTab(s, card);
+          openKiteStockTab(s, card);
           return;
         }
         copyStockCode(s.s, card);

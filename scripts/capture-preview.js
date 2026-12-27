@@ -2,11 +2,10 @@
 'use strict';
 /**
  * Re-captures the README preview from the running dashboard:
- *   docs/demo.gif          9-frame walkthrough (overview, bull/bear hover inspector, Setup Score sort,
- *                          Bullish and Bearish views, light overview and hover, the Edge report)
+ *   docs/demo.gif          8-frame walkthrough (overview, bull/bear hover inspector, Setup Score sort,
+ *                          Bullish and Bearish views, light overview and hover)
  *   docs/preview-dark.jpg  dark hover inspector
  *   docs/preview-light.jpg light overview
- *   docs/preview-edge.jpg  the "Order-block rules over time" panel on /edge
  *
  * Needs the service running (npm start, or the launchd service), ffmpeg on PATH and a Chromium:
  * CHROME_PATH, else Playwright's cached Chromium, else Google Chrome / Chromium in /Applications.
@@ -210,20 +209,6 @@ async function capture(opts) {
     await hover('buy', '08-hover-bull-light');
 
     await theme('dark'); // leave the profile on the default theme
-    await go(`${opts.url}/edge`, 4000);
-    await park();
-    await shot('09-edge-dark');
-    const sec = await evalJs(`(() => { const el = document.getElementById('obRules'); if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }; })()`);
-    if (sec && sec.height > 40) {
-      await shot('edge-rules', {
-        x: Math.max(0, sec.x - 12), y: Math.max(0, sec.y - 12),
-        width: Math.min(W, sec.width + 24), height: sec.height + 24,
-      });
-    } else {
-      log('no rule charts on /edge yet (run npm run backtest:trend); keeping the old preview-edge.jpg');
-    }
     ws.close();
   } finally {
     chrome.kill('SIGTERM');
@@ -238,9 +223,8 @@ function encode(slides, out) {
     ffmpeg(['-v', 'error', '-y', '-i', s(src), ...(scale ? ['-vf', scale] : []), '-q:v', '3', path.join(out, dst)]);
   jpg('02-hover-bull-dark.png', 'preview-dark.jpg');
   jpg('07-overview-light.png', 'preview-light.jpg');
-  if (fs.existsSync(s('edge-rules.png'))) jpg('edge-rules.png', 'preview-edge.jpg', 'scale=1264:-1');
   ffmpeg(gifArgs(path.join(slides, '0*.png'), path.join(out, 'demo.gif')));
-  for (const f of ['demo.gif', 'preview-dark.jpg', 'preview-light.jpg', 'preview-edge.jpg']) {
+  for (const f of ['demo.gif', 'preview-dark.jpg', 'preview-light.jpg']) {
     const p = path.join(out, f);
     if (fs.existsSync(p)) console.log(`[preview] ${path.relative(ROOT, p)}  ${(fs.statSync(p).size / 1e6).toFixed(2)} MB`);
   }

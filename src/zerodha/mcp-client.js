@@ -9,6 +9,8 @@ const { decodeJwtClaims, isJwtExpired, normalizeBearerToken } = require('../upst
 const { IST_OFFSET_MS, istDateStr, computeOrderBookStats } = require('../market/quote-utils');
 const { McpTransportClient, extractFirstUrl, isAuthErrorText } = require('./mcp-transport');
 
+const MIN_REQUEST_GAP_MS = 1000; // hosted server only
+const MIN_HOSTED_POLL_MS = 10000; // a poll is two quote requests (stocks and futures)
 const DEFAULT_MCP_URL = 'https://mcp.kite.trade/mcp';
 const KITE_INSTRUMENTS_NSE_URL = 'https://api.kite.trade/instruments/NSE';
 const KITE_INSTRUMENTS_NFO_URL = 'https://api.kite.trade/instruments/NFO';
@@ -188,6 +190,20 @@ class ZerodhaMcpClient {
     this.lastError = null;
     this.marketStatus = null;
     this.rateLimitedUntil = 0;
+    // one queue for every request: the hosted server answers HTTP 429 when the candle backfill, the
+    // quote poll and a page's own requests overlap (0 = no pacing, for a self-hosted server)
+    this.requestGapMs = options.requestGapMs;
+    this._slotQueue = [];
+    this._slotTimer = null;
+    this._nextSlotAt = 0;
+    // the hosted server's limit is not published. Measured 27 Dec 2026: about 100 requests a minute
+    // brought HTTP 429 after 90 s, so stay at 60 or fewer; slower still after a refusal
+    this._adaptiveGapMs = MIN_REQUEST_GAP_MS;
+    this._okStreak = 0;
+    this._refusals = 0;
+    this._sentCount = 0;
+    this._sentSince = Date.now();
+    this._quoteLock = Promise.resolve();
     this.candleCache = new Map();
     this.candleInFlight = new Map();
 
@@ -696,7 +712,33 @@ class ZerodhaMcpClient {
     return { authMode: 'mcp_tool', loginUrl: fallbackUrl };
   }
 
-  async _callTool(candidates, argsOrBuilder) {
+  _requestGap() {
+    if (this.requestGapMs !== undefined) return Number(this.requestGapMs) || 0;
+    return /(^|\.)kite\.trade$/i.test(URL.canParse(this.mcpUrl) ? new URL(this.mcpUrl).hostname : '') ? this._adaptiveGapMs : 0;
+  }
+
+  /** Resolves when the next request may start. Quotes go ahead of queued candle requests. */
+  _requestSlot(urgent = false) {
+    if (!this._requestGap()) return Promise.resolve();
+    return new Promise(resolve => {
+      if (urgent) this._slotQueue.unshift(resolve);
+      else this._slotQueue.push(resolve);
+      this._pumpSlots();
+    });
+  }
+
+  _pumpSlots() {
+    if (this._slotTimer || !this._slotQueue.length) return;
+    this._slotTimer = setTimeout(() => {
+      this._slotTimer = null;
+      this._nextSlotAt = Date.now() + this._requestGap();
+      this._slotQueue.shift()?.();
+      this._pumpSlots();
+    }, Math.max(0, this._nextSlotAt - Date.now()));
+  }
+
+  async _callTool(candidates, argsOrBuilder, { urgent = false } = {}) {
+    await this._requestSlot(urgent);
     if (this.rateLimitedUntil && Date.now() < this.rateLimitedUntil) {
       const err = new Error(
         `Zerodha MCP rate limit: backing off until ${new Date(this.rateLimitedUntil).toISOString()}`
@@ -706,17 +748,26 @@ class ZerodhaMcpClient {
       throw err;
     }
     try {
+      this._sentCount += 1;
       const result = await this.transport.callTool(candidates, argsOrBuilder);
       if (this.transport?.sessionId) {
         this.sessionId = this.transport.sessionId;
       }
       this.authFailed = false;
       this.lastError = null;
+      if (++this._okStreak === 40) this._refusals = 0;
+      if (this._okStreak % 40 === 0) this._adaptiveGapMs = Math.max(MIN_REQUEST_GAP_MS, Math.round(this._adaptiveGapMs * 0.9));
       return result;
     } catch (err) {
       if (err.status === 429) {
         const retrySec = Number(err.retryAfterSec);
-        this.rateLimitedUntil = Date.now() + (retrySec > 0 ? retrySec * 1000 : 60000);
+        console.warn(`[zerodha] rate limited after ${this._sentCount} requests in ${Math.round((Date.now() - this._sentSince) / 1000)}s; retry-after ${err.retryAfterSec ?? 'none'}; gap was ${this._adaptiveGapMs}ms; ${/just a moment/i.test(err.detail || '') ? 'Cloudflare check page' : err.detail || ''}`);
+        this._sentCount = 0;
+        this._sentSince = Date.now();
+        this._okStreak = 0;
+        this._adaptiveGapMs = Math.min(6000, Math.round(this._adaptiveGapMs * 1.6));
+        this.rateLimitedUntil = Date.now() + (retrySec > 0 ? retrySec * 1000 : Math.min(300000, 60000 * 2 ** this._refusals));
+        this._refusals += 1;
       }
       if (err.status === 401 || err.status === 403 || isAuthErrorText(err.message)) {
         err.status = err.status || 401;
@@ -1147,6 +1198,28 @@ class ZerodhaMcpClient {
     return this.normalizeRawCandles(raw);
   }
 
+  /** Candles of one instrument between two IST times ('yyyy-mm-dd hh:mm:ss'); 5-minute allows 100 days. */
+  async fetchCandlesRange(token, interval, from, to) {
+    if (!this.isConnected()) return null;
+    return this._fetchCandlesByTokenOrKey('', token, interval, from, to);
+  }
+
+  /** Raw Kite quotes by full key (NSE:, NFO:, MCX:), for indices, commodities and options. */
+  async fetchQuotesByKeys(keys = []) {
+    if (!keys.length || !this.isConnected()) return {};
+    return this._fetchQuotesMap(keys);
+  }
+
+  /** The account's funds, read only: { net, cash } in rupees. */
+  async fetchFunds() {
+    if (!this.isConnected()) return null;
+    await this.transport.ensureInitialized();
+    const grouped = this.transport.getToolNames().includes('portfolio');
+    const res = grouped ? await this._callTool(['portfolio'], { mode: 'margins' }) : await this._callTool(['get_margins'], {});
+    const eq = (res?.data || res)?.equity;
+    return eq ? { net: Number(eq.net) || 0, cash: Number(eq.available?.live_balance ?? eq.available?.cash) || 0 } : null;
+  }
+
   async fetchDailyCandlesByKey(key, from, to) {
     if (!this.isConnected()) return null;
     await this.ensureInstruments();
@@ -1160,8 +1233,16 @@ class ZerodhaMcpClient {
     return this._fetchCandlesByTokenOrKey(key, token, 'day', `${from} 00:00:00`, `${to} 23:59:59`);
   }
 
-  async _fetchQuotesMap(keys = []) {
-    if (!keys.length) return {};
+  /** Kite allows one quote request a second: batches from the poll and the live stream take turns. */
+  _fetchQuotesMap(keys = []) {
+    if (!keys.length) return Promise.resolve({});
+    const run = this._quoteLock.then(() => this._fetchQuoteBatches(keys));
+    const pause = this._requestGap() ? 1100 : 0;
+    this._quoteLock = run.catch(() => {}).then(() => (pause ? new Promise(r => setTimeout(r, pause)) : undefined));
+    return run;
+  }
+
+  async _fetchQuoteBatches(keys) {
     await this.transport.ensureInitialized();
     const useGrouped = this.transport.getToolNames().includes('market');
     const merged = {};
@@ -1173,7 +1254,7 @@ class ZerodhaMcpClient {
       }
       const batch = keys.slice(i, i + chunkSize);
       const res = useGrouped
-        ? await this._callTool(['market'], { mode: 'quote', instruments: batch })
+        ? await this._callTool(['market'], { mode: 'quote', instruments: batch }, { urgent: true })
         : await this._callTool(['get_quotes', 'get_quote'], def =>
             this._buildQuotesArgs(def, batch)
           );
@@ -1474,7 +1555,8 @@ class ZerodhaMcpClient {
       this._streamInFlight = false;
       if (this._streamActive && this.isConnected()) {
         const marketOpen = Boolean(getMarketStatus().open);
-        const baseDelay = marketOpen ? this.pollIntervalMs : Math.max(this.pollIntervalMs, 60000);
+        const interval = this._requestGap() ? Math.max(this.pollIntervalMs, MIN_HOSTED_POLL_MS) : this.pollIntervalMs;
+        const baseDelay = marketOpen ? interval : Math.max(interval, 60000);
         const backoffDelay =
           this.rateLimitedUntil && this.rateLimitedUntil > Date.now()
             ? this.rateLimitedUntil - Date.now() + 1000
@@ -1523,6 +1605,12 @@ class ZerodhaMcpClient {
     this.wsConnected = true;
     this._pollStreamOnce().catch(() => {});
     return true;
+  }
+
+  /** Is the live stream already following exactly these symbols? */
+  streamCovers(symbols = []) {
+    const want = new Set(symbols.map(s => String(s || '').toUpperCase().trim()).filter(Boolean).slice(0, 500));
+    return want.size === this.wsWantedSymbols.length && this.wsWantedSymbols.every(s => want.has(s));
   }
 
   stopWebSocket(clearWanted = true) {

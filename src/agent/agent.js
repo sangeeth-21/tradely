@@ -135,7 +135,7 @@ class TradingAgent {
     } finally {
       this.busy = false;
     }
-    if (Date.now() - (this.accountsAt || 0) > (this.claudeAccount?.ok ? 5 : 1) * 60000) this.refreshAccounts().catch(() => {});
+    if (Date.now() - (this.accountsAt || 0) > (this.funds && this.claudeAccount?.ok ? 5 : 1) * 60000) this.refreshAccounts().catch(() => {});
     if (this.thinking) return;
     this.thinking = true; // Claude can take seconds; the stops above keep running meanwhile
     this.think().catch(err => this.fault(err)).finally(() => (this.thinking = false));

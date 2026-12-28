@@ -12,7 +12,7 @@
   const rs = v => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}₹${inr(Math.abs(v), 2)}`);
   const pl = v => `<span class="${tone(v)}">${v > 0 ? '+' : ''}${rs(v)}</span>`;
   const WHY = { TARGET: 'Target hit', STOP: 'Stop hit', EOD: 'Closed at 15:15', CLAUDE: 'Claude closed it', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
-  const RULE = { breakout: 'Opening breakout', zone: 'Order-block zone', strength: 'Strength' };
+  const RULE = { breakout: 'Opening breakout', zone: 'Order-block zone', strength: 'Strength', manual: 'Your buy' };
 
   page.innerHTML = `<div class="head"><div><h1>AI Trader <span class="tag g" style="vertical-align:middle">Real money</span></h1><p class="muted" id="activity">Loading…</p></div>
       <div class="tools"><button class="btn" id="stop"></button></div></div>
@@ -150,7 +150,7 @@
         const at = tab;
         const html = await VIEWS[at]();
         const view = $('view');
-        if (at === tab && view.shown !== html) { // redrawn every second: leave an unchanged page alone, and keep sideways scrolling
+        if (at === tab && view.shown !== html && !window.TraderHero.pressing()) { // redrawn every second: leave an unchanged page alone, and keep sideways scrolling
           const left = [...view.querySelectorAll('.scroll')].map(x => x.scrollLeft);
           view.innerHTML = view.shown = html;
           view.querySelectorAll('.scroll').forEach((x, i) => (x.scrollLeft = left[i] || 0));

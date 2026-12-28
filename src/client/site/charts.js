@@ -12,12 +12,14 @@
   let optionsAt = 0;
   let symbols = null;
   let backtest = null;
+  let held = null; // the stocks the trader holds, read every second
 
   const buttons = list => list.map(([v, t]) => `<button type="button" value="${v}">${t}</button>`).join('');
   page.innerHTML = `
     <div id="notice"></div>
     <div class="head"><div><h1 id="title">Charts</h1><p class="muted" id="sub"></p></div>
       <div class="tools"><span class="seg" id="tf" role="group" aria-label="Candle size">${buttons([['5', '5 min'], ['15', '15 min'], ['60', '1 hour']])}</span><span class="seg" id="sessions" role="group" aria-label="Days shown">${buttons([['1', '1 day'], ['2', '2 days'], ['5', '5 days'], ['10', '10 days']])}</span></div></div>
+    <div id="held"></div>
     <div class="charts">
       <nav class="panel picker" aria-label="Symbols"><input id="find" placeholder="Search symbol" aria-label="Search symbol" autocomplete="off" spellcheck="false"><div class="list" id="list"></div></nav>
       <div class="stack" style="min-width:0"><section class="panel"><div id="chart" role="img" aria-label="Candlestick chart"></div>
@@ -123,11 +125,67 @@
     u.lines.forEach(l => u.candles.removePriceLine(l));
     const add = (price, title, dashed) => u.candles.createPriceLine({ price, title, color: c['ink-3'], lineWidth: 1, lineStyle: dashed ? 2 : 0, axisLabelVisible: !dashed });
     const wide = innerWidth > 760;
+    drawMine();
     u.lines = [add(d.resistance, wide ? 'Resistance' : 'R'), add(d.support, wide ? 'Support' : 'S'), ...d.liquidity.slice(0, 4).map(l => add(l.price, wide ? l.label : '', true))];
     const shown = `${d.symbol}|${tf}|${sessions}`;
     if (u.shown !== shown) u.chart.timeScale().fitContent();
     u.shown = shown;
   }
+
+  // ---- the stocks you hold: their prices are read every second, about ten times as often as the rest
+  const mine = () => held?.find(t => t.symbol === sym);
+
+  /** Your own prices as lines: bought, and where it sells. */
+  function drawMine() {
+    if (!ui) return;
+    const t = data && mine();
+    const c = colors();
+    const want = t ? [[t.entry, 'Bought', c.ink], [t.target, innerWidth > 760 ? 'Sells in profit' : 'Profit', c.bull], [t.stop, innerWidth > 760 ? 'Sells in loss' : 'Loss', c.bear]] : [];
+    const key = JSON.stringify(want);
+    if (ui.mineKey === key) return;
+    ui.mineKey = key;
+    (ui.mine || []).forEach(l => ui.candles.removePriceLine(l));
+    ui.mine = want.map(([price, title, color]) => ui.candles.createPriceLine({ price, title, color, lineWidth: 2, lineStyle: 0, axisLabelVisible: true }));
+  }
+
+  /** The newest price moves the last candle, or starts the next one. */
+  function moveCandle(t) {
+    if (!data?.open || data.symbol !== t.symbol || !(t.last > 0) || !data.candles.length) return;
+    data.ltp = t.last;
+    drawTitle();
+    const step = Number(tf) * 60;
+    let c = data.candles[data.candles.length - 1];
+    const now = Date.now() / 1000;
+    if (now >= c[0] + 2 * step) return; // a gap: the next full load fills it
+    if (now >= c[0] + step) data.candles.push(c = [c[0] + step, t.last, t.last, t.last, t.last, 0]);
+    else data.candles[data.candles.length - 1] = c = [c[0], c[1], Math.max(c[2], t.last), Math.min(c[3], t.last), t.last, c[5]];
+    ui?.candles.update({ time: c[0] + IST, open: c[1], high: c[2], low: c[3], close: c[4] });
+  }
+
+  let heldHtml = '';
+  function drawHeld() {
+    const t = mine();
+    if (window.TraderHero.pressing()) return;
+    const html = !held ? '' : !held.length ? '<div class="banner"><span>You hold no stock now. When the AI Trader buys one, its live chart opens here.</span></div>'
+      : `${held.length > 1 || !t ? `<div class="seg scrollseg held-tabs" role="group" aria-label="Stocks you hold">${held.map(x => `<button type="button" value="${esc(x.symbol)}" aria-pressed="${x === t}">${esc(x.label)} ${window.TraderHero.pl(x.pnl)}</button>`).join('')}</div>` : ''}${t ? `<div class="holds">${window.TraderHero.holdCard(t)}</div>` : ''}`;
+    if (html !== heldHtml) $('held').innerHTML = heldHtml = html;
+  }
+
+  async function readHeld() {
+    const was = held?.map(t => t.symbol).join();
+    held = (await api('/api/agent/status')).open;
+    drawHeld();
+    if (was !== undefined && was !== held.map(t => t.symbol).join()) drawList();
+    const t = mine();
+    if (t) moveCandle(t);
+    drawMine();
+  }
+  $('held').addEventListener('click', ev => {
+    const b = ev.target.closest('.held-tabs button');
+    if (!b || b.value === sym) return;
+    history.pushState(null, '', chartUrl(b.value));
+    open(b.value);
+  });
 
   // ---- the cards beside it
   function drawAside() {
@@ -188,11 +246,13 @@
     const q = $('find').value.trim().toUpperCase();
     const link = r => `<a href="${chartUrl(r.symbol)}" data-sym="${esc(r.symbol)}"${r.symbol === sym ? ' aria-current="true"' : ''}><span>${esc(r.symbol)}</span><span class="${tone(r.change_pct)}">${pct(r.change_pct)}</span></a>`;
     const all = [...symbols.index, ...symbols.stock, ...symbols.commodity];
+    const own = (held || []).map(t => symbols.stock.find(r => r.symbol === t.symbol) || { symbol: t.symbol });
     const top = b => symbols.stock.filter(r => r.bias === b).sort((x, y) => y.score - x.score).slice(0, 10);
     const found = all.filter(r => r.symbol.includes(q) || r.name?.toUpperCase().includes(q)).sort((a, b) => b.symbol.startsWith(q) - a.symbol.startsWith(q)).slice(0, 40);
     $('list').className = `list${q ? ' found' : ''}`;
     $('list').innerHTML = q
       ? found.map(link).join('') || '<div class="empty">No match</div>'
+      : own.length ? `<div class="kick">Stocks you hold</div>${own.map(link).join('')}<p class="muted" style="margin:14px 6px;font-size:12px">Search to see any other stock.</p>`
       : [['Indices', symbols.index], ['Top bullish', top('bullish')], ['Top bearish', top('bearish')], ['MCX', symbols.commodity]].filter(x => x[1].length).map(([t, l]) => `<div class="kick">${t}</div>${l.map(link).join('')}`).join('');
   }
   $('find').addEventListener('input', drawList);
@@ -207,10 +267,16 @@
   });
   addEventListener('popstate', () => open((new URLSearchParams(location.search).get('s') || '').toUpperCase()));
 
+  function drawTitle() {
+    const d = data;
+    const change = d.prev_close > 0 ? Math.round((d.ltp / d.prev_close - 1) * 10000) / 100 : d.change_pct;
+    $('title').innerHTML = `${esc(d.symbol)} <span class="num">${px(d.ltp)}</span> <span class="num ${tone(change)}" style="font-size:16px">${pct(change)}</span>`;
+  }
+
   let missing = false;
   async function load() {
-    symbols = await api('/api/radar/symbols');
-    if (!sym) sym = (symbols.index[0] || [...symbols.stock].sort((a, b) => b.score - a.score)[0] || symbols.commodity[0])?.symbol || '';
+    [symbols] = await Promise.all([api('/api/radar/symbols'), held ? null : readHeld().catch(() => {})]);
+    if (!sym) sym = held?.[0]?.symbol || (symbols.index[0] || [...symbols.stock].sort((a, b) => b.score - a.score)[0] || symbols.commodity[0])?.symbol || '';
     drawList();
     const known = [...symbols.index, ...symbols.stock, ...symbols.commodity].some(r => r.symbol === sym);
     missing = !known;
@@ -225,7 +291,8 @@
     if (want !== `${sym}|${tf}|${sessions}`) return;
     data = d;
     $('notice').innerHTML = notice(d.status, d.kind === 'commodity' ? 'mcx' : 'nse');
-    $('title').innerHTML = `${esc(d.symbol)} <span class="num">${px(d.ltp)}</span> <span class="num ${tone(d.change_pct)}" style="font-size:16px">${pct(d.change_pct)}</span>`;
+    drawTitle();
+    drawHeld();
     $('sub').textContent = [d.name !== d.symbol && d.name, d.sector, d.contract, d.lot_size && (d.kind === 'commodity' ? `₹${inr(d.lot_size, 0)} per point on one lot` : `lot of ${inr(d.lot_size, 0)}`)].filter(Boolean).join(' · ');
     document.title = `${d.symbol} · Tradely`;
     drawChart();
@@ -233,6 +300,13 @@
     if (Date.now() - optionsAt > 30000) loadOptions();
   }
   live(load);
+  let reading = false;
+  setInterval(async () => {
+    if (document.hidden || reading) return;
+    reading = true;
+    await readHeld().catch(() => {}); // the next second tries again
+    reading = false;
+  }, 1000);
   async function open(next) {
     sym = next;
     expiry = '';

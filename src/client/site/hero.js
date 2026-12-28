@@ -5,6 +5,7 @@
   const rs = v => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}₹${inr(Math.abs(v), 2)}`);
   const pl = v => `<span class="${tone(v)}">${v > 0 ? '+' : ''}${rs(v)}</span>`;
   const WHY = { ENTRY: 'Bought by the AI Trader', TARGET: 'Profit margin reached', STOP: 'Loss margin reached', EOD: 'Closed at 15:15', CLAUDE: 'Closed early by Claude', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
+  const why = o => (o.purpose === 'ENTRY' && o.strategy === 'manual' ? 'Bought by you' : WHY[o.purpose] || '');
   const IST = { timeZone: 'Asia/Kolkata' };
   const time = t => new Date(t).toLocaleTimeString('en-IN', { ...IST, hour: '2-digit', minute: '2-digit', hour12: false });
   const sec = t => new Date(t).toLocaleTimeString('en-IN', { ...IST, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -41,6 +42,12 @@
       setTimeout(() => failed.delete(id), 15000);
     }
   });
+
+  // while a finger is on a Sell button its card must not be redrawn, or the tap would be lost
+  let down = false;
+  document.addEventListener('pointerdown', ev => { down = Boolean(ev.target.closest?.('[data-sell]')); });
+  for (const e of ['pointerup', 'pointercancel']) document.addEventListener(e, () => setTimeout(() => (down = false), 80));
+  const pressing = () => down;
 
   /** One held stock: its result, and where the price stands between the two selling prices. */
   function holdCard(t) {
@@ -135,9 +142,9 @@
         card('', 'Loss', `<span class="${d.loss ? 'down' : ''}">${rs(d.loss)}</span>`, n(d.lost, 'trade')),
         card('', 'Tax and charges', d.charges ? `−${rs(d.charges)}` : rs(0), 'STT, GST, brokerage and fees, estimated'),
       ].join(''));
-      put('hHold', s.open.map(holdCard).join(''));
+      if (!down) put('hHold', s.open.map(holdCard).join(''));
       put('hFills', s.orders.length
-        ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}<em> · ${WHY[o.purpose] || ''}</em></small></span><span class="why">${WHY[o.purpose] || ''}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`
+        ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}<em> · ${why(o)}</em></small></span><span class="why">${why(o)}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`
         : `<div class="empty">No trades yet. ${on ? 'The first buy and its sale appear here by themselves.' : 'Turn the AI Trader on to start.'}</div>`);
       put('hSkills', `Claude uses ${c.skills.length} <a class="link" href="/app/skills">${c.skills.length === 1 ? 'skill' : 'skills'}</a> to choose trades. It buys and sells without asking you, and passes when no setup is good enough.`);
       put('hAllow', !s.blocked && a.zerodha.connected && !a.zerodha.orders_allowed
@@ -220,5 +227,5 @@
     addEventListener('tradely:agent', load); // from the page's own live connection, or the chat: a browser allows only six per site
     return { load };
   }
-  window.TraderHero = { mount, holdCard };
+  window.TraderHero = { mount, holdCard, pressing, pl };
 })();

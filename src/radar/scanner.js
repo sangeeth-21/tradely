@@ -399,8 +399,11 @@ class RadarScanner {
   board() {
     const stocks = this.ofKind('stock');
     const side = b => stocks.filter(r => r.bias === b).sort(by).map(r => this.card(r));
+    const today = Math.floor((Date.now() + 19800000) / 86400000) * 86400000 - 19800000; // midnight in India
+    const alerts = {}; // each symbol's latest market alert today; the trader's own buys and sells are not one
+    for (const a of this.alerts.items) if (a.t >= today && !/^(agent|trouble|login|test)/.test(a.type)) alerts[a.symbol] = { t: a.t, title: a.title };
     return {
-      status: this.status(), indices: Object.keys(INDICES).map(s => this.results.get(s)).filter(Boolean).map(r => this.card(r)),
+      alerts, status: this.status(), indices: Object.keys(INDICES).map(s => this.results.get(s)).filter(Boolean).map(r => this.card(r)),
       bullish: side('bullish'), bearish: side('bearish'), choppy: stocks.filter(r => r.bias === 'choppy').length,
     };
   }

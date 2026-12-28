@@ -28,7 +28,7 @@ const PAGES = [
   { paths: ['/app/orderblock'], title: 'Order Block', script: 'orderblock.js', bodyClass: 'ob-page', body: ORDER_BLOCK_BODY },
   { paths: ['/app/board'], title: 'Board', script: 'board.js', radar: true },
   { paths: ['/app/mcx'], title: 'MCX', script: 'board.js', radar: true },
-  { paths: ['/app/charts'], title: 'Charts', script: 'charts.js', radar: true, vendor: '/vendor/lightweight-charts.js' },
+  { paths: ['/app/charts'], title: 'Charts', script: 'charts.js', radar: true, hero: true, vendor: '/vendor/lightweight-charts.js' },
   { paths: ['/app/xray'], title: 'X-Ray', script: 'xray.js', radar: true },
   { paths: ['/app/daytrader'], title: 'Day Trader', script: 'daytrader.js', radar: true },
   { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true, hero: true },

@@ -12,6 +12,7 @@ function mountAgent(app, agent) {
   };
   app.get('/api/agent/status', wrap(() => agent.status()));
   app.get('/api/agent/next', wrap(() => agent.nextBuys()));
+  app.get('/api/agent/offers', wrap(() => agent.offers()));
   app.get('/api/agent/history', wrap(() => ({ trades: agent.history() })));
   app.get('/api/agent/log', wrap(() => agent.log()));
   app.get('/api/agent/backtest', wrap(() => agent.backtest()));
@@ -33,6 +34,7 @@ function mountAgent(app, agent) {
   app.post('/api/kite/test-order', wrap(() => agent.testOrder()));
   app.post('/api/agent/stop', wrap(req => agent.setKilled(req.body?.on === true)));
   app.post('/api/agent/close', wrap(async () => ({ closed: await agent.closeAll() })));
+  app.post('/api/agent/buy', wrap(req => agent.buyOne(req.body?.symbol)));
   app.post('/api/agent/sell', wrap(req => agent.sellOne(req.body?.id)));
   app.post('/api/agent/settings', wrap(req => agent.updateSettings(req.body)));
   app.post('/api/agent/claude-key', wrap(req => agent.setClaudeKey(req.body?.key)));

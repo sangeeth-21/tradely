@@ -339,6 +339,37 @@ test('Sell now sells only that stock, once, and a wrong id never sells anything'
   await assert.rejects(x.agent.sellOne(held[0].id), /already sold/);
 });
 
+test('Buy on the Board: the user picks the stock, every limit still applies, and it is sent once', async t => {
+  const x = many(t, ['LOW', 'MID', 'FALL'], { profit_pct: 1, loss_pct: 3, min_rr: 0.2 });
+  x.time = at('10:00');
+  const put = (symbol, more) => x.radar.results.set(symbol, { symbol, name: symbol, sector: 'IT', kind: 'stock', bias: 'bullish', score: 40, ltp: 100, change_pct: 1, rvol: 1, atr: 1, mtf: {}, ...more });
+  put('LOW');
+  put('MID');
+  put('FALL', { bias: 'bearish' });
+  put('NIFTY', { kind: 'index' });
+  x.radar.price = symbol => ({ ltp: x.prices[symbol] || 100 });
+  const o = x.agent.offers();
+  assert.deepEqual([Object.keys(o.stocks), o.waiting, o.stocks.LOW.why], [['LOW', 'MID'], [], []], 'strength 40 is the user’s own choice');
+  assert.ok(o.stocks.LOW.qty > 0);
+  for (const bad of [undefined, {}, 'NOPE', 'NIFTY', 'FALL']) await assert.rejects(x.agent.buyOne(bad), /Choose a stock|not rising/);
+  const [a, b] = await Promise.allSettled([x.agent.buyOne('LOW'), x.agent.buyOne('LOW')]);
+  assert.deepEqual([a.status, b.status], ['fulfilled', 'rejected']);
+  assert.equal(x.z.orders.filter(q => q.transaction_type === 'BUY').length, 1);
+  const [held] = x.agent.store.open();
+  assert.deepEqual([held.symbol, held.strategy, held.why], ['LOW', 'manual', 'You bought it on the Board']);
+  assert.deepEqual(x.stops(), ['LOW'], 'its stop waits at Zerodha');
+  await assert.rejects(x.agent.buyOne('LOW'), /You hold it now/);
+  x.agent.settings.killed = true;
+  await assert.rejects(x.agent.buyOne('MID'), /emergency stop/);
+  x.agent.settings.killed = false;
+  x.time = at('14:50');
+  await assert.rejects(x.agent.buyOne('MID'), /14:45/);
+  x.time = at('10:10');
+  x.agent.blocked = 'Off on this computer';
+  await assert.rejects(x.agent.buyOne('MID'), /Off on this computer/);
+  assert.equal(x.z.orders.filter(q => q.transaction_type === 'BUY').length, 1);
+});
+
 test('no order without its own approval, never two on one approval, and the audit trail cannot be edited', async t => {
   const { agent } = rig(t);
   const first = agent.store.risk(setup(), 'FIRST', null, { approved: true });
@@ -852,7 +883,7 @@ test('AI Trader page and its routes', async t => {
     const r = await fetch(`${base}${back}?action=login&type=login&status=success&request_token=abc12345&state=s1`, { redirect: 'manual' });
     assert.deepEqual([r.status, r.headers.get('location'), got], [303, '/app/settings?kite=done#kiteSection', { request_token: 'abc12345', state: 's1' }], back);
   }
-  for (const u of ['status', 'next', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
+  for (const u of ['status', 'next', 'offers', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
   assert.match(await (await fetch(`${base}/api/agent/history.csv`)).text(), /TCS/);
   for (const bad of [{ risk_pct: 5 }, { max_trades: 1.5 }, { model: 'gpt' }, { model: 'toString' }]) assert.equal((await post('/api/agent/settings', bad)).status, 400, JSON.stringify(bad));
   assert.equal((await (await post('/api/agent/settings', { risk_pct: 0.5 })).json()).settings.risk_pct, 0.5);

@@ -650,8 +650,19 @@ class TradingAgent {
     if (ids.length) await this.closeAll('CLAUDE', ids, d.output.reason);
   }
 
-  /** The gate again on a fresh quote, with the state as it is NOW: the stop button may have been pressed meanwhile. */
+  /** One buy at a time: the trader and the Buy button must not both spend the same money. */
   async enter(chosen, decision) {
+    if (this.entering) return undefined;
+    this.entering = true;
+    try {
+      return await this.checkAndOrder(chosen, decision);
+    } finally {
+      this.entering = false;
+    }
+  }
+
+  /** The gate again on a fresh quote, with the state as it is NOW: the stop button may have been pressed meanwhile. */
+  async checkAndOrder(chosen, decision) {
     const problem = await this.preflight(chosen).catch(err => `Zerodha did not answer (${err.message})`);
     if (problem) return void this.store.event('SKIP', `${chosen.label}: ${problem}, so no order was sent`);
     const q = await this.quote(chosen.key).catch(() => null);
@@ -737,8 +748,9 @@ class TradingAgent {
     const signal = JSON.parse(saved.signal);
     const { risk } = JSON.parse(saved.result);
     const d = this.store.all(`SELECT id, output FROM agent_decisions WHERE kind = 'ENTRY' AND output IS NOT NULL AND at <= ? ORDER BY id DESC LIMIT 1`, row.at)[0];
-    const byRule = signal.strategy === 'strength'; // Claude had no part in this one
-    const said = byRule ? { reason: `${signal.reasons[0]}, over your minimum` } : d ? JSON.parse(d.output) : {};
+    const byUser = signal.strategy === 'manual';
+    const byRule = byUser || signal.strategy === 'strength'; // Claude had no part in this one
+    const said = byUser ? { reason: signal.reasons[0] } : byRule ? { reason: `${signal.reasons[0]}, over your minimum` } : d ? JSON.parse(d.output) : {};
     const t = withMargins(signal, this.settings, o.price); // the margins count from the price really paid
     const tick = await this.broker.tick(t.symbol).catch(() => 0.05);
     const [stop, target] = [t.stop, t.target].map(p => toTick(p, tick, t.dir));
@@ -800,8 +812,77 @@ class TradingAgent {
 
   /** The latest buys and sells, newest first. A closing order carries its trade's result. */
   orders(limit = 30) {
-    return this.store.all(`SELECT o.id, o.at, o.side, o.purpose, o.filled AS qty, o.price, t.symbol, t.label, t.dir, CASE WHEN o.purpose = 'ENTRY' THEN NULL ELSE t.net END AS net
+    return this.store.all(`SELECT o.id, o.at, o.side, o.purpose, o.filled AS qty, o.price, t.symbol, t.label, t.dir, t.strategy, CASE WHEN o.purpose = 'ENTRY' THEN NULL ELSE t.net END AS net
       FROM agent_orders o JOIN agent_trades t ON t.id = o.trade_id WHERE o.filled > 0 ORDER BY o.id DESC LIMIT ?`, limit);
+  }
+
+  /** Why nothing at all can be bought now, in plain words. */
+  waits(s) {
+    const { cfg } = s;
+    const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
+    const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
+    return [
+      this.blocked, !this.blocked && !cfg.enabled && 'The AI Trader is switched off', cfg.killed && 'The emergency stop is on',
+      !s.live && 'Zerodha is not logged in', s.live && !this.ordersAllowed && 'Zerodha does not take orders yet: the developer login is missing',
+      !s.marketOpen ? 'The market is closed' : s.minute < FIRST_ENTRY ? 'Buying starts at 09:30' : s.minute > LAST_ENTRY && 'No new buys after 14:45',
+      s.openPositions >= cfg.max_open && `It holds ${s.openPositions} of ${cfg.max_open} stocks, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
+      s.tradesToday >= cfg.max_trades && `Today’s ${cfg.max_trades} trades are used up`, s.lossesInRow >= cfg.max_losses && `It stops after ${cfg.max_losses} losses in a row`,
+      -s.dayPnl >= dayLimit && s.dayPnl < 0 && 'The daily loss limit is reached', -s.weekPnl >= weekLimit && s.weekPnl < 0 && 'The weekly loss limit is reached',
+    ].filter(Boolean);
+  }
+
+  /** One stock as a buy: how many shares fit, and what stands against it. byUser: picked on the Board, so the strength rule does not apply. */
+  offer(r, s, waiting, byUser = false) {
+    const { cfg } = s;
+    const rs = v => `₹${Math.round(v).toLocaleString('en-IN')}`;
+    const row0 = (r, price, qty, t, why) => ({ symbol: r.symbol, name: r.name, price, score: r.score, change_pct: r.change_pct, qty, cost: r2(qty * price), stop: t.stop, target: t.target, why });
+    const price = this.radar.price(r.symbol)?.ltp || r.ltp;
+    const t = withMargins(strongBuy(r, r, price, 0), cfg);
+    const { qty, checks } = evaluate(t, s, null);
+    const failed = new Set(checks.filter(c => !c.ok).map(c => c.name));
+    const why = [];
+    if (!byUser && r.score <= cfg.min_strength) why.push(`Strength ${r.score} is not over ${cfg.min_strength}`);
+    const have = s.open.some(o => o.symbol === r.symbol);
+    if (have) why.push('You hold it now');
+    else if (s.busySymbols.has(r.symbol)) why.push('Already traded today');
+    if (failed.has('Orders accepted')) why.push('Two orders today bought nothing');
+    if (have) return row0(r, price, qty, t, why);
+    if (!qty && size(t, { ...s, cash: s.equity }).qty) why.push(`Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
+    else if (!qty) why.push(`Too expensive: one share is ${rs(price)}, which needs a wallet of about ${rs(walletFor(t, cfg, s.day))}`);
+    else {
+      if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
+      if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');
+      if ((failed.has('Daily loss limit') || failed.has('Weekly loss limit')) && !waiting.length) why.push('A loss here would pass your loss limit');
+    }
+    return row0(r, price, qty, t, why);
+  }
+
+  /** Every rising stock with its share count, for the Buy buttons on the Board. */
+  offers() {
+    const s = this.riskState();
+    const waiting = this.waits(s);
+    const rising = [...this.radar.results.values()].filter(r => r.kind === 'stock' && r.bias === 'bullish');
+    return {
+      waiting, low: s.equity > 0 ? r2(s.equity / s.cfg.max_open) : 100, // one stock's share of the wallet
+      stocks: Object.fromEntries(rising.map(r => this.offer(r, s, waiting, true)).map(({ symbol, qty, price, cost, stop, target, why }) => [symbol, { qty, price, cost, stop, target, why }])),
+    };
+  }
+
+  /** The Buy button of one stock. The user picks the stock; the limits, the share count and the exits stay the trader's. */
+  async buyOne(symbol) {
+    const r = typeof symbol === 'string' ? this.radar.results.get(symbol) : null;
+    if (r?.kind !== 'stock') throw bad('Choose a stock to buy.');
+    if (r.bias !== 'bullish') throw bad(`${symbol} is not rising now, so it cannot be bought here.`);
+    const s = this.riskState();
+    const waiting = this.waits(s);
+    const { price, why } = this.offer(r, s, waiting, true);
+    if (waiting.length || why.length) throw bad(`Not bought: ${[...waiting, ...why].join('. ')}.`);
+    if (this.entering) throw bad('Another buy is being sent. Try again in a moment.');
+    const last = this.store.all('SELECT MAX(id) AS id FROM agent_events')[0].id || 0;
+    const id = await this.enter({ ...strongBuy(r, r, price, 0), id: `${symbol}-manual-${this.now()}`, strategy: 'manual', reasons: ['You bought it on the Board'] });
+    if (!id) throw bad(this.store.all(`SELECT text FROM agent_events WHERE id > ? AND type IN ('SKIP', 'REFUSED', 'ORDER') ORDER BY id DESC LIMIT 1`, last)[0]?.text || 'Zerodha has not confirmed the order yet. Check the AI Trader page.');
+    const t = this.store.trade(id);
+    return { ok: true, qty: t.qty, entry: t.entry, stop: t.stop, target: t.target };
   }
 
   /** What the trader would buy next, and for every strong stock why it does not buy it. Uses the strength the pages show. */
@@ -812,39 +893,9 @@ class TradingAgent {
     const rising = stocks.filter(r => r.bias === 'bullish').sort((a, b) => b.score - a.score);
     const over = rising.filter(r => r.score > cfg.min_strength);
     if (cfg.prefer === 'cheap') over.sort((a, b) => a.ltp - b.ltp || b.score - a.score);
-    const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
-    const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
-    const waiting = [
-      this.blocked, !this.blocked && !cfg.enabled && 'The AI Trader is switched off', cfg.killed && 'The emergency stop is on',
-      !s.live && 'Zerodha is not logged in', s.live && !this.ordersAllowed && 'Zerodha does not take orders yet: the developer login is missing',
-      !s.marketOpen ? 'The market is closed' : s.minute < FIRST_ENTRY ? 'Buying starts at 09:30' : s.minute > LAST_ENTRY && 'No new buys after 14:45',
-      s.openPositions >= cfg.max_open && `It holds ${s.openPositions} of ${cfg.max_open} stocks, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
-      s.tradesToday >= cfg.max_trades && `Today’s ${cfg.max_trades} trades are used up`, s.lossesInRow >= cfg.max_losses && `It stops after ${cfg.max_losses} losses in a row`,
-      -s.dayPnl >= dayLimit && s.dayPnl < 0 && 'The daily loss limit is reached', -s.weekPnl >= weekLimit && s.weekPnl < 0 && 'The weekly loss limit is reached',
-    ].filter(Boolean);
+    const waiting = this.waits(s);
     const rs = v => `₹${Math.round(v).toLocaleString('en-IN')}`;
-    const row0 = (r, price, qty, t, why) => ({ symbol: r.symbol, name: r.name, price, score: r.score, change_pct: r.change_pct, qty, cost: r2(qty * price), stop: t.stop, target: t.target, why });
-    const row = r => {
-      const price = this.radar.price(r.symbol)?.ltp || r.ltp;
-      const t = withMargins(strongBuy(r, r, price, 0), cfg);
-      const { qty, checks } = evaluate(t, s, null);
-      const failed = new Set(checks.filter(c => !c.ok).map(c => c.name));
-      const why = [];
-      if (r.score <= cfg.min_strength) why.push(`Strength ${r.score} is not over ${cfg.min_strength}`);
-      const have = s.open.some(o => o.symbol === r.symbol);
-      if (have) why.push('You hold it now');
-      else if (s.busySymbols.has(r.symbol)) why.push('Already traded today');
-      if (failed.has('Orders accepted')) why.push('Two orders today bought nothing');
-      if (have) return row0(r, price, qty, t, why);
-      if (!qty && size(t, { ...s, cash: s.equity }).qty) why.push(`Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
-      else if (!qty) why.push(`Too expensive: one share is ${rs(price)}, which needs a wallet of about ${rs(walletFor(t, cfg, s.day))}`);
-      else {
-        if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
-        if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');
-        if ((failed.has('Daily loss limit') || failed.has('Weekly loss limit')) && !waiting.length) why.push('A loss here would pass your loss limit');
-      }
-      return row0(r, price, qty, t, why);
-    };
+    const row = r => this.offer(r, s, waiting);
     const list = [...over.slice(0, 25), ...rising.filter(r => r.score <= cfg.min_strength).slice(0, 5)].map(row);
     // one sentence for why nothing is in line
     const strong = list.filter(x => x.score > cfg.min_strength);

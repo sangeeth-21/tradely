@@ -62,7 +62,7 @@
     const reasons = r => (r.why.length ? r.why.map(esc).join('. ') : r === x || r.symbol === x?.symbol ? '<b class="up">Next in line</b>' : `Fits. A ${n.prefer === 'cheap' ? 'cheaper' : 'stronger'} stock goes first`);
     const rule = n.rule === 'strength' ? `Buys rising stocks over strength ${n.min} that fit your limits, the ${n.prefer === 'cheap' ? 'cheapest first, in as many shares as fit' : 'strongest first'}. It holds ${n.held} of up to ${n.max_open} stocks now, with ${rs(n.free)} free. Checked every 5 minutes.` : 'Claude picks from breakout and zone setups, or none. The strength rule is off in Settings below.';
     return `<section class="panel" style="margin-bottom:16px"><header><h2>Next buy</h2><span class="muted" style="font-size:12px">${n.updated ? `Strength at ${when(n.updated)}` : 'Strength is loading'}</span></header>
-      ${x && n.rule === 'strength' ? `<p style="font-size:17px"><a class="link" href="${chartUrl(x.symbol)}"><b>${esc(x.symbol)}</b></a> · strength <b>${x.score}</b> · ${inr(x.qty, 0)} share${x.qty === 1 ? '' : 's'} at ${px(x.price)} = ${rs(x.cost)}</p><p class="muted">Sells at <span class="up">${px(x.target)}</span> in profit or <span class="down">${px(x.stop)}</span> in loss.</p>` : `<p><b>${n.rule === 'strength' ? 'No stock to buy now.' : 'Claude decides at the next check.'}</b></p>`}
+      ${x && n.rule === 'strength' ? `<p style="font-size:17px"><a class="link" href="${chartUrl(x.symbol)}"><b>${esc(x.symbol)}</b></a> · strength <b>${x.score}</b> · ${inr(x.qty, 0)} share${x.qty === 1 ? '' : 's'} at ${px(x.price)} = ${rs(x.cost)}</p><p class="muted">Sells at <span class="up">${px(x.target)}</span> in profit or <span class="down">${px(x.stop)}</span> in loss.</p>` : `<p style="font-size:15px"><b>${n.rule === 'strength' ? 'No stock to buy now.' : 'Claude decides at the next check.'}</b> ${esc(n.why_none || '')}</p>`}
       ${n.waiting.length ? `<p style="margin-top:8px"><b>Not buying now:</b> ${n.waiting.map(esc).join('. ')}.</p>` : ''}
       <p class="note">${rule}</p>
       ${n.list.length ? `<div class="scroll" style="margin-top:10px"><table class="t nextbuy"><thead><tr><th>Stock</th><th>Strength</th><th>Price</th><th>Today</th><th class="l">Why it is not bought</th></tr></thead><tbody>${n.list.map(r => `<tr class="${r.symbol === x?.symbol ? 'rec' : ''}"><td><a href="${chartUrl(r.symbol)}"><b>${esc(r.symbol)}</b></a></td><td>${r.score}</td><td>${px(r.price)}</td><td class="${tone(r.change_pct)}">${r.change_pct > 0 ? '+' : ''}${inr(r.change_pct, 2)}%</td><td class="l" style="white-space:normal;min-width:230px">${reasons(r)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No rising stock right now.</div>'}
@@ -140,7 +140,7 @@
   let busy = false;
   let again = false;
   async function load(force) {
-    if (busy) return void (again = true);
+    if (busy) return void (again ||= Boolean(force));
     busy = true;
     try {
       s = await api('/api/agent/status');
@@ -149,7 +149,12 @@
       if (force || (!reading && tab !== 'settings' && tab !== 'test')) {
         const at = tab;
         const html = await VIEWS[at]();
-        if (at === tab) $('view').innerHTML = html;
+        const view = $('view');
+        if (at === tab && view.shown !== html) { // redrawn every second: leave an unchanged page alone, and keep sideways scrolling
+          const left = [...view.querySelectorAll('.scroll')].map(x => x.scrollLeft);
+          view.innerHTML = view.shown = html;
+          view.querySelectorAll('.scroll').forEach((x, i) => (x.scrollLeft = left[i] || 0));
+        }
       }
     } catch (err) {
       $('notice').innerHTML = `<div class="banner bad"><span>Could not load: ${esc(err.message)}. Trying again shortly.</span></div>`;
@@ -199,5 +204,6 @@
   addEventListener('hashchange', () => { if (TABS.some(t => `#${t[0]}` === location.hash)) go(location.hash.slice(1)); });
   load(true);
   try { new EventSource('/api/events').addEventListener('agent', () => document.hidden || (load(), dispatchEvent(new Event('tradely:agent')))); } catch { /* the timer covers it */ }
-  setInterval(() => document.hidden || load(), 15000);
+  setInterval(() => document.hidden || load(), 1000);
+  document.addEventListener('visibilitychange', () => document.hidden || load());
 })();

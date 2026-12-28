@@ -52,7 +52,7 @@ class AgentChat {
       market: { open: s.market.open, [s.market.open ? 'closes' : 'opens']: time(s.market.next), new_trades: s.market.entries, everything_sold_by: s.market.flat_by },
       zerodha: { connected: a.zerodha.connected, orders_allowed: a.zerodha.orders_allowed, balance: a.zerodha.funds ? { total: a.zerodha.funds.net, cash: a.zerodha.funds.cash } : null },
       account: s.account, results: { ...s.stats, curve: undefined }, limits_in_rupees: s.limits,
-      next_buy: { stock: buys.next?.symbol || null, waiting_for: buys.waiting, strong_stocks: buys.list.slice(0, 8).map(x => ({ stock: x.symbol, price: x.price, strength: x.score, why_not: x.why })) },
+      next_buy: { stock: buys.next?.symbol || null, if_none: buys.next ? null : buys.why_none, waiting_for: buys.waiting, strong_stocks: buys.list.slice(0, 8).map(x => ({ stock: x.symbol, price: x.price, strength: x.score, why_not: x.why })) },
       settings: { buy_rule: c.buy_rule, min_strength: c.min_strength, prefer: c.prefer, exit_mode: c.exit_mode, profit_pct: c.profit_pct, loss_pct: c.loss_pct, risk_pct: c.risk_pct, max_trades: c.max_trades, max_open: c.max_open, max_losses: c.max_losses },
       open_positions: s.open.map(t => ({ ...trade(t), price_now: t.last, result_now: t.pnl })),
       finished_trades: agent.history().slice(0, 10).map(t => ({ ...trade(t), out_at: t.exit, closed: time(t.closed_at), how_it_ended: t.exit_reason, result_after_charges: t.net })),

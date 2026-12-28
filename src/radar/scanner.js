@@ -23,7 +23,7 @@ const { aggregate, dayNo, dayStr, openMinute, isOpen, mcxCloseMinute, hhmm, IST_
 const KEEP_SESSIONS = 10;
 const HISTORY_DAYS = 18; // calendar days that hold at least KEEP_SESSIONS sessions
 const TICK_MS = 10000;
-const SCAN_MS = 60000;
+const SCAN_MS = 9000; // every tick: prices of all stocks arrive about every 11 seconds
 const QUOTE_MS = 30000;
 const STRIKES_EACH_SIDE = 12;
 const CARD = ['symbol', 'name', 'sector', 'kind', 'ltp', 'change_pct', 'norm_move', 'score', 'bias', 'zone', 'in_zone', 'support', 'resistance', 'stop_liquidity', 'target_liquidity', 'oi', 'trap', 'rvol', 'efficiency', 'vwap', 'lot_size', 'mtf', 'htf_confluence', 'has_volume'];

@@ -610,6 +610,8 @@ test('cheapest first: many shares of a low price, and never one share that costs
   const n = x.agent.nextBuys();
   assert.deepEqual([n.next.symbol, n.list.map(r => r.symbol)], ['TINY', ['TINY', 'LOW', 'MID', 'BIG']]);
   assert.match(n.list[3].why.join(), /Too expensive for your wallet: one share is ₹300/);
+  x.radar.results.delete('TINY');
+  assert.match(x.agent.nextBuys().why_none, /^3 rising stocks are over strength 65: 1 too expensive.*2 held now.*Each of up to 3 stocks gets about ₹167/);
   assert.throws(() => x.agent.updateSettings({ prefer: 'big' }), e => e.status === 400);
 });
 

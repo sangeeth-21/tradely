@@ -186,3 +186,5 @@ body.ob-page { box-sizing: border-box; height: 100dvh; min-height: 0; overflow: 
 .today .net b { font-size: 34px; line-height: 1.2; } .today .good { background: #E9F8F2; border-color: #BFE0D3; } .today .poor { background: #FDEFEF; border-color: #F2CFCF; }
 @media (max-width: 1000px) { .today { grid-template-columns: repeat(2, minmax(0, 1fr)); } .today .net { grid-column: 1 / -1; } }
 @media (max-width: 600px) { .today { gap: 8px; } .today > div { padding: 11px 14px; border-radius: 18px; } .today b { font-size: 20px; } }
+
+.live { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: #A32020; } .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; } .live.ok { color: #0B6B4A; }

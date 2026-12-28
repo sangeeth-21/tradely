@@ -837,7 +837,13 @@ class TradingAgent {
       return row0(r, price, qty, t, why);
     };
     const list = [...over.slice(0, 25), ...rising.filter(r => r.score <= cfg.min_strength).slice(0, 5)].map(row);
-    return { rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: cfg.max_open, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
+    // one sentence for why nothing is in line
+    const strong = list.filter(x => x.score > cfg.min_strength);
+    const count = re => strong.filter(x => x.why.some(y => re.test(y))).length;
+    const parts = [[count(/^Too expensive/), 'too expensive'], [count(/^Not enough free/), 'waiting for free money'], [count(/^You hold/), 'held now'], [strong.filter(x => x.why.includes('Already traded today')).length, 'already traded today']].filter(([k]) => k);
+    const each = cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` Each of up to ${cfg.max_open} stocks gets about ${rs(s.equity / cfg.max_open)} of your ${rs(s.equity)}, so a share must cost less than that.` : '';
+    const why_none = !strong.length ? `No rising stock is over strength ${cfg.min_strength} now.` : `${strong.length} rising stock${strong.length === 1 ? ' is' : 's are'} over strength ${cfg.min_strength}: ${parts.map(p => p.join(' ')).join(', ') || 'none fits your limits'}.${count(/^Too expensive/) ? each : ''}`;
+    return { why_none, rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: cfg.max_open, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
   }
 
   history() {

@@ -144,7 +144,7 @@ class TradingAgent {
     this.funds = this.live() ? await this.radar.client.fetchFunds().then(f => f && { ...f, at: this.now() }).catch(() => this.funds || null) : null;
     if (!this.funds) return;
     if (!this.store.open().length && !this.pending().length) this.base = this.funds.net;
-    else this.base ??= this.funds.opening ? r2(this.funds.opening + this.account().day0) : this.funds.net; // the opening balance does not know today's results
+    else this.base ??= r2(this.funds.net + (this.funds.used || 0) + Math.min(0, this.account().day0)); // after a restart: free money plus what the open stocks tie up. The opening balance would miss money added today
   }
 
   pending() {

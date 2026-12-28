@@ -594,6 +594,15 @@ test('several stocks at once: the wallet is shared out, each has its own stop, a
   assert.deepEqual([x.held(), x.stops(), Object.values(x.z.by)], [[], [], [0, 0, 0, 0]]);
 });
 
+test('after a restart with a stock held, the wallet still counts money added today', async t => {
+  const x = many(t, ['A']);
+  await x.step('10:00');
+  x.agent.base = undefined;
+  x.radar.client.fetchFunds = async () => ({ net: 436.74, cash: 436.74, opening: 99.4, used: 61.86 });
+  await x.agent.refreshFunds();
+  assert.equal(x.agent.base, 498.6);
+});
+
 test('several stocks at once: trouble with one leaves the others watched, also while an order is being sent', async t => {
   const x = many(t, ['A', 'B']);
   await x.step('10:00');

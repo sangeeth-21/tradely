@@ -40,7 +40,7 @@ const PAGES = [
 
 // a site of its own: no menu, chat, alerts or market data from the pages above
 const FTT_PAGE = `<!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -50,17 +50,14 @@ const FTT_PAGE = `<!doctype html>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FTT Signals">
-<meta name="theme-color" content="#EEF0F3">
+<meta name="theme-color" content="#D3122A">
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
-<link rel="stylesheet" href="/theme-ob.css">
-<link rel="stylesheet" href="/static/site/site.css">
-<link rel="stylesheet" href="/static/site/radar.css">
 <link rel="stylesheet" href="/static/site/ftt.css">
 <script defer src="/static/site/common.js"></script>
 <script defer src="/vendor/lightweight-charts.js"></script>
 <script defer src="/static/site/ftt.js"></script>
 </head>
-<body class="site-page ftt-site"><main id="page" class="page"><noscript>This page needs JavaScript.</noscript></main></body>
+<body><main id="page"><noscript>This page needs JavaScript.</noscript></main></body>
 </html>`;
 
 // addresses people type or remember, sent on to the real page

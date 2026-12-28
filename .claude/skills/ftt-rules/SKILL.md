@@ -1,26 +1,24 @@
 ---
 name: ftt-rules
-description: The up/down rules that public FTT projects on GitHub use, and how each did on past NSE candles. Use when weighing the rule votes shown on the /FTT page.
+description: The up/down rules that public FTT projects on GitHub use, and how each did on a year of BTC and ETH candles. Use when weighing the rule votes shown on the /FTT page.
 ---
 
 # The rules and what they are worth
 
-Tested on 220 NSE stocks from 11 November to 24 December 2026, at 5, 15 and 30 minutes. Break-even is 54.1%.
+Tested on 1-minute BTC and ETH candles. Break-even is 54.1% at an 85% payout.
 
-| Rule | Right | Read it as |
+| Rule | Right at 1 / 5 / 15 minutes | Read it as |
 |---|---|---|
-| Trend (9 and 21-candle averages) | 49 to 50% | No use alone |
-| Strong trend (ADX over 25) | 49 to 50% | No use alone |
-| Band breakout (Bollinger) | 47 to 48% | Slightly wrong: breakouts tended to fall back |
-| Ichimoku lines | 49 to 50% | No use alone |
-| Average, RSI and MACD | 49 to 50% | No use alone |
-| RSI turn (under 30, over 70) | 50 to 51% | Barely better than a coin |
-| RSI with average | never fired | Its two conditions exclude each other |
-| Learned model | 53 to 54% | The only one better than a coin, still short of break-even |
-| All rules voting together | 49 to 50% | Agreement adds nothing: most rules measure the same trend |
+| RSI turn (under 30 up, over 70 down) | 52.3 / 54.7 / 54.5% | The signal on the page. The only rule past break-even, and only at 5 and 15 minutes |
+| Learned model | 51.6 / 52.9 / 53.5% | Better than a coin, short of break-even |
+| Trend, strong trend, Ichimoku, average with RSI and MACD | 46 to 49% | Worse than a coin: short moves fell back more often than they went on |
+| Band breakout (Bollinger) | 46 to 47% | The worst: a breakout is not a reason to follow it |
+| All rules voting together | 47 to 49% | Most rules measure the same trend, so agreement adds nothing |
+
+The RSI turn over the whole year, by coin: ETH 54.7 / 56.8 / 55.7%, BTC 52.5 / 54.5 / 54.3%.
 
 # How to use them
 
-- Several trend rules agreeing is one piece of evidence, not several.
-- A fast move that stretched the price far from its averages has fallen back slightly more often than it went on.
-- The model's chance is close to 50% almost always. 52% and 57% are both small leans.
+- Several trend rules agreeing is one piece of evidence, not several, and it points slightly the wrong way.
+- The page's data covers one year. Some months fell below break-even.
+- Without an RSI signal there is no tested reason to guess.

@@ -6,7 +6,7 @@
  */
 const model = require('./model.json');
 
-const MINUTES = [5, 15, 30];
+const MINUTES = [1, 5, 15]; // counted on 1-minute candles
 const PAYOUT = 0.85; // won per ₹1 on a right guess; a wrong one loses the ₹1
 const BREAK_EVEN = Math.round(1000 / (1 + PAYOUT)) / 10; // percent of guesses that must be right
 const WARM_UP = 60; // candles before the first guess
@@ -20,7 +20,7 @@ const RULES = {
   combo: { name: 'Average, RSI and MACD', from: 'binary_options_bot', how: 'All three point the same way.' },
   rsi: { name: 'RSI turn', from: 'binary_options_bot', how: 'RSI under 30 may bounce up, over 70 may fall back.' },
   rsi_ema: { name: 'RSI with average', from: 'chfjpy_bot', how: 'RSI under 30 while the price is above its average, or the reverse. It almost never happens.' },
-  model: { name: 'Learned model', from: 'RNN-stocks-prediction', how: 'A small model trained on older NSE candles. It passes when it is close to 50:50.' },
+  model: { name: 'Learned model', from: 'RNN-stocks-prediction', how: 'A small model trained on older BTC and ETH candles. It passes when it is close to 50:50.' },
 };
 const KEYS = Object.keys(RULES);
 
@@ -79,7 +79,7 @@ function indicators(candles) {
   return { c, rsi, atr, plus, minus, adx, macd, signal, sma, sd, fast, base, e9: ema(c, 9), e14: ema(c, 14), e21: ema(c, 21) };
 }
 
-/** What the model looks at, each in units of the stock's own usual move. */
+/** What the model looks at, each in units of the coin's own usual move. */
 function features(x, i) {
   const a = x.atr[i] || 1e-9;
   const cap = v => Math.max(-4, Math.min(4, v));
@@ -117,14 +117,14 @@ function combine(v) {
   return Math.abs(sum) >= 2 ? Math.sign(sum) : 0;
 }
 
-/** The guess at the last of these finished candles, or null when there are too few. It is the model's: in the past test no other rule beat a coin. */
+/** The reading at the last of these finished candles, or null when there are too few. dir is the signal: the RSI turn, the best rule in the past test. */
 function guess(candles, minutes) {
   if (candles.length < WARM_UP) return null;
   const x = indicators(candles.slice(-300));
   const i = x.c.length - 1;
   const v = votes(x, i, minutes);
   const up = chance(features(x, i), model.weights[minutes]);
-  return { dir: v.model, up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i]), adx: Math.round(x.adx[i]), atr: x.atr[i] };
+  return { dir: v.rsi, up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i] };
 }
 
 module.exports = { RULES, KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, chance, votes, combine, guess };

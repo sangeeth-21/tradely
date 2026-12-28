@@ -5,7 +5,7 @@ const path = require('node:path');
 const express = require('express');
 const compression = require('compression');
 const { getFontsBundleCss } = require('./fonts-bundle');
-const { renderPage, PAGES, SHORT_PATHS, NOT_FOUND } = require('./pages');
+const { renderPage, PAGES, FTT_PAGE, SHORT_PATHS, NOT_FOUND } = require('./pages');
 const { buildHomeSummary } = require('../engine/home-summary');
 const { mountRadar } = require('../radar/routes');
 const { mountAgent } = require('../agent/routes');
@@ -528,6 +528,7 @@ function createDashboardServer(appController) {
 
   // Site pages (Home, Learning, Community, Feedback) share one shell
   app.use('/static/site', express.static(CLIENT_SITE_DIR, { maxAge: 0 }));
+  app.get('/FTT', (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(FTT_PAGE));
   for (const page of PAGES) {
     app.get(page.paths, (_req, res) => res.type('html').set('Cache-Control', 'no-cache').send(renderPage(page)));
   }

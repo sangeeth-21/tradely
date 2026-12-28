@@ -1,254 +1,295 @@
-/* FTT practice: guess up or down for a few minutes, without money. */
+/* FTT signals for BTC and ETH: when to buy up or down and when the trade ends. Practice only. */
 (function () {
   'use strict';
-  const { esc, inr, api, page } = window.OB;
-  const { seg, live, store, toast } = window.Radar;
+  const { esc, api, page } = window.OB;
   const IST = 19800; // the axis shows Indian time
-  const QUICK = ['NIFTY', 'BANKNIFTY', 'GOLD', 'CRUDEOIL', 'RELIANCE', 'HDFCBANK'];
+  const COINS = ['BTC', 'ETH'];
   const REPOS = [
-    ['personal-coding/RNN-stocks-prediction', 'A model that learns from past candles', 'Its author could not reach a steady 53%. The idea is used here in a small model of our own.'],
-    ['alexisselorm/binary_options_bot', '19 indicator strategies', 'In its own results 66 of 95 tests lost money. Its six main ideas are tested below.'],
-    ['razielapps/chfjpy_bot', 'RSI with a moving average', 'Its two conditions exclude each other, so it never gave a guess in our test.'],
+    ['alexisselorm/binary_options_bot', '19 indicator strategies', 'Its RSI idea gives the signals here. Its trend and breakout ideas did worse than a coin flip.'],
+    ['personal-coding/RNN-stocks-prediction', 'A model that learns from past candles', 'Its author could not reach a steady 53%. A small model of our own is tested below.'],
+    ['razielapps/chfjpy_bot', 'RSI with a moving average', 'Its two conditions almost never happen together.'],
     ['gbharte/olymp-trade-ai-bot', '“AI” bot', 'It picks wins and losses at random. Nothing to use.'],
     ['hugoramos/iqoption-bot', 'Doubling the stake after a loss', 'It does not predict better, and a losing run empties the account. Left out.'],
-    ['usmanch96/QxbrokerFutures', 'Claims a 90% win rate', 'No code to check: a loss followed by a win counts as a win there. Left out.'],
+    ['usmanch96/QxbrokerFutures', 'Claims a 90% win rate', 'There is no code to check. Left out.'],
   ];
-  let sym = (new URLSearchParams(location.search).get('s') || store.get('fttSym', '') || '').toUpperCase();
-  let mins = String(store.get('fttMin', '15'));
+  const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+  let sym = store.get('fttCoin', 'BTC') === 'ETH' ? 'ETH' : 'BTC';
+  let mins = ['1', '5', '15'].includes(store.get('fttMinutes', '5')) ? store.get('fttMinutes', '5') : '5';
+  let sound = false;
   let view = null;
   let mine = null;
   let about = null;
-  let symbols = null;
   let asking = false;
-  let table = store.get('fttTable', '15');
+  let skew = 0; // server clock minus this device's clock
+  let rung = null;
 
   const buttons = list => list.map(([v, t]) => `<button type="button" value="${v}">${t}</button>`).join('');
-  const TIMES = [['5', '5 min'], ['15', '15 min'], ['30', '30 min']];
-  const ARROW = { 1: '<path d="M12 20V5M5 12l7-7 7 7"/>', '-1': '<path d="M12 4v15M5 12l7 7 7-7"/>', 0: '<path d="M5 12h14"/>' };
-  const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ARROW[d]}</svg>`;
+  const PATH = { 1: '<path d="M12 20V5M5 12l7-7 7 7"/>', '-1': '<path d="M12 4v15M5 12l7 7 7-7"/>', 0: '<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/>' };
+  const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATH[d]}</svg>`;
   const word = d => ({ 1: 'Up', '-1': 'Down', 0: 'No guess' })[d];
   const cls = d => ({ 1: 'up', '-1': 'down', 0: '' })[d];
-  const price = v => (v === null || v === undefined ? '—' : inr(v, 2));
-  const clock = ms => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+  const price = v => (v === null || v === undefined ? '—' : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+  const clock = (ms, s = true) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', ...(s ? { second: '2-digit' } : {}), hour12: false });
+  const left = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  const now = () => Date.now() + skew;
+  const length = m => `${m} minute${Number(m) === 1 ? '' : 's'}`;
 
   page.innerHTML = `
-    <div class="head"><div><h1>FTT Practice <span class="tag g ftt-tag">No money</span></h1><p class="muted">Guess whether a price is higher or lower after a few minutes. Real NSE and MCX prices, practice points only.</p></div></div>
-    <div id="notice"></div>
-    <div class="ftt-pick panel">
-      <div class="ftt-find"><input id="find" list="names" placeholder="Search a stock, index or commodity" aria-label="Search symbol" autocomplete="off" spellcheck="false"><datalist id="names"></datalist></div>
-      <div class="seg scrollseg" id="quick" role="group" aria-label="Quick picks">${buttons(QUICK.map(s => [s, s]))}</div>
-      <div class="seg" id="mins" role="group" aria-label="Time">${buttons(TIMES)}</div>
-    </div>
+    <header class="ftt-head"><div class="ftt-brand"><span>${icon(1)}${icon(-1)}</span><div><h1>FTT Signals</h1><p>BTC and ETH, up or down</p></div></div><span class="ftt-badge">Practice only</span></header>
+    <div class="ftt-coins" id="coins" role="group" aria-label="Coin">${COINS.map(c => `<button type="button" value="${c}"><b>${c}</b><span class="num" id="p${c}">—</span></button>`).join('')}</div>
+    <div class="ftt-bar2"><div class="seg" id="mins" role="group" aria-label="Trade length">${buttons([['1', '1 min'], ['5', '5 min'], ['15', '15 min']])}</div><button type="button" class="ftt-sound" id="sound" aria-pressed="false">Sound off</button></div>
+    <div id="notice" role="status"></div>
     <div class="ftt-main">
-      <section class="ftt-call" id="call" aria-live="polite"></section>
-      <section class="panel ftt-chart"><header><h2 id="title">—</h2><b class="num" id="now">—</b></header><div id="chart" role="img" aria-label="Candlestick chart"></div></section>
+      <section class="ftt-call" id="call"><p>Loading prices…</p></section>
+      <section class="panel ftt-chart"><header><h2 id="title">—</h2><b class="num" id="now">—</b></header><div id="chart" role="img" aria-label="1-minute candlestick chart"></div></section>
+      <section class="panel" id="times"></section>
       <section class="panel" id="mine"></section>
       <section class="panel" id="claude"></section>
+      <section class="panel" id="proof"></section>
     </div>
-    <section class="panel ftt-gap"><header><h2>How often each rule was right</h2><span class="seg" id="table" role="group" aria-label="Time">${buttons(TIMES)}</span></header><div id="rules"></div></section>
+    <section class="panel ftt-gap"><header><h2>Every rule tested</h2></header><div id="rules"></div></section>
     <div class="ftt-two">
-      <section class="panel"><header><h2>How it works</h2></header><ol class="ftt-steps">
-        <li><b>Pick</b><span>Choose a symbol and 5, 15 or 30 minutes.</span></li>
-        <li><b>Guess</b><span>Press Up or Down. The price at that moment is your start price.</span></li>
-        <li><b>Wait</b><span>Only the price at the end counts, not what happens in between.</span></li>
-        <li><b>Result</b><span>Right wins 85 points for 100. Wrong loses all 100. The same price returns them.</span></li></ol>
-        <p class="ftt-note">At this payout you must be right <b>54.1%</b> of the time only to end level. A coin flip loses about 7.5 points of every 100.</p>
-        <p class="ftt-note">This page is not connected to Binomo or Olymp Trade. RBI lists both as unauthorised.</p></section>
+      <section class="panel"><header><h2>How to read a signal</h2></header><ol class="ftt-steps">
+        <li><b>Wait</b><span>The page checks at the start of every minute. Most minutes have no signal.</span></li>
+        <li><b>Buy time</b><span>When a signal comes, it shows Up or Down and 20 seconds to follow it.</span></li>
+        <li><b>End time</b><span>The trade ends by itself then. There is nothing to sell: only the price at that moment counts.</span></li>
+        <li><b>Result</b><span>At an 85% payout, right wins 85 for 100 and wrong loses all 100.</span></li></ol></section>
+      <section class="panel"><header><h2>Before you trust it</h2></header><ul class="ftt-warn">
+        <li>This page is <b>not connected to Binomo</b> or Olymp Trade. RBI lists both as unauthorised.</li>
+        <li>Prices are Binance’s. Another platform uses its own price, so the same trade can end differently there.</li>
+        <li>You need <b>54.1%</b> right at an 85% payout, and <b>55.6%</b> at 80%. The signals are close to that line, so a lower payout or a slow click removes the gain.</li>
+        <li>Even at 56% right, long losing runs are normal. Never raise the stake to win a loss back.</li></ul></section>
       <section class="panel"><header><h2>What Claude has learned</h2></header><div id="skills"></div></section>
-    </div>
-    <section class="panel ftt-gap"><header><h2>GitHub projects studied</h2></header><div class="ftt-repos">${REPOS.map(([r, idea, found]) => `<a href="https://github.com/${r}" target="_blank" rel="noopener noreferrer"><b>${esc(r.split('/')[1])}</b><span>${esc(idea)}</span><small>${esc(found)}</small></a>`).join('')}</div><p class="ftt-note">Their ideas were written anew and tested here. None of their code runs on this site.</p></section>`;
+      <section class="panel"><header><h2>GitHub projects studied</h2></header><div class="ftt-repos">${REPOS.map(([r, idea, found]) => `<a href="https://github.com/${r}" target="_blank" rel="noopener noreferrer"><b>${esc(r.split('/')[1])}</b><span>${esc(idea)}</span><small>${esc(found)}</small></a>`).join('')}</div><p class="ftt-note">Their ideas were written anew and tested here. None of their code runs on this site.</p></section>
+    </div>`;
   const $ = id => document.getElementById(id);
   const put = (id, html) => { const x = $(id); if (x.shown !== html) x.innerHTML = x.shown = html; };
+  let toastTimer;
+  function toast(text) {
+    let el = $('fttToast');
+    if (!el) { el = document.createElement('div'); el.id = 'fttToast'; el.className = 'ftt-toast'; el.setAttribute('role', 'status'); document.body.append(el); }
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 5000);
+  }
 
   // ---- chart
   let ui = null;
+  const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   function drawChart() {
-    const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    if (!view.candles.length) return;
     if (!ui) {
       const chart = window.LightweightCharts.createChart($('chart'), {
         autoSize: true, layout: { background: { type: 'solid', color: '#ffffff' }, textColor: css('--ink-2'), fontFamily: '"Inter Tight", system-ui, sans-serif' }, grid: { vertLines: { visible: false }, horzLines: { color: css('--hair') } },
-        timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 8, borderColor: css('--hair') }, rightPriceScale: { borderColor: css('--hair') },
+        timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6, borderColor: css('--hair') }, rightPriceScale: { borderColor: css('--hair') },
       });
       ui = { chart, lines: [], candles: chart.addCandlestickSeries({ borderVisible: false, upColor: css('--bull'), downColor: css('--bear'), wickUpColor: css('--bull'), wickDownColor: css('--bear') }) };
     }
     ui.candles.setData(view.candles.map(([t, open, high, low, close]) => ({ time: t + IST, open, high, low, close })));
-    if (ui.symbol !== view.symbol) ui.chart.timeScale().setVisibleLogicalRange({ from: view.candles.length - (innerWidth > 760 ? 90 : 48), to: view.candles.length + 6 });
+    if (ui.symbol !== view.symbol) ui.chart.timeScale().setVisibleLogicalRange({ from: view.candles.length - (innerWidth > 760 ? 90 : 48), to: view.candles.length + 5 });
     ui.symbol = view.symbol;
-    ui.key = '';
+    ui.key = null;
     drawLines();
   }
-  /** The start price of every running guess on this symbol. */
+  /** Where each signal was bought, and the start price of what is running now. */
   function drawLines() {
     if (!ui || !mine) return;
-    const list = mine.open.filter(g => g.symbol === ui.symbol);
-    const key = list.map(g => g.id).join();
+    const run = [...mine.signals.filter(g => !g.result).map(g => ({ ...g, title: `Signal ${word(g.dir)}` })), ...mine.open.filter(g => g.symbol === sym).map(g => ({ ...g, title: `You ${word(g.dir)}` }))];
+    const key = `${run.map(g => g.title + g.id).join()}|${mine.signals[0]?.id}`;
     if (ui.key === key) return;
     ui.key = key;
     ui.lines.forEach(l => ui.candles.removePriceLine(l));
-    ui.lines = list.map(g => ui.candles.createPriceLine({ price: g.entry, title: `${word(g.dir)} ${clock(g.due)}`, color: g.dir > 0 ? '#1B8A5F' : '#D9284A', lineWidth: 2, lineStyle: 0, axisLabelVisible: true }));
+    ui.lines = run.map(g => ui.candles.createPriceLine({ price: g.entry, title: g.title, color: g.dir > 0 ? '#1B8A5F' : '#D9284A', lineWidth: 2, lineStyle: 0, axisLabelVisible: true }));
+    const first = view.candles[0]?.[0] ?? 0;
+    ui.candles.setMarkers(mine.signals.filter(g => g.at / 1000 > first).reverse().map(g => ({ time: g.at / 1000 - 60 + IST, position: g.dir > 0 ? 'belowBar' : 'aboveBar', shape: g.dir > 0 ? 'arrowUp' : 'arrowDown', color: g.dir > 0 ? '#1B8A5F' : '#D9284A' })));
   }
   function movePrice(p) {
     const c = view?.candles.at(-1);
-    if (!c || !(p > 0) || mine.now / 1000 >= c[0] + 300) return;
-    view.candles[view.candles.length - 1] = [c[0], c[1], Math.max(c[2], p), Math.min(c[3], p), p];
-    ui?.candles.update({ time: c[0] + IST, open: c[1], high: Math.max(c[2], p), low: Math.min(c[3], p), close: p });
+    if (!c || !(p > 0)) return;
+    const t = Math.floor(now() / 60000) * 60;
+    const next = t > c[0] ? [t, c[4], Math.max(c[4], p), Math.min(c[4], p), p] : [c[0], c[1], Math.max(c[2], p), Math.min(c[3], p), p];
+    if (t > c[0]) view.candles.push(next); else view.candles[view.candles.length - 1] = next;
+    ui?.candles.update({ time: next[0] + IST, open: next[1], high: next[2], low: next[3], close: p });
   }
 
-  // ---- the guess
+  // ---- the signal
+  const tested = (coin, m) => about?.test.signal.find(r => r.coin === coin && r.minutes === Number(m));
   function drawCall() {
-    const g = view.guess;
-    const d = g?.dir ?? 0;
-    const chance = g ? (d < 0 ? 100 - g.up : g.up) : 50;
-    const right = about?.test.rows.find(r => r.rule === 'model' && r.minutes === Number(mins))?.right;
-    $('call').className = `ftt-call ${cls(d)}`;
-    const names = about?.rules || {};
-    put('call', `<div class="ftt-top"><span class="ftt-arrow">${icon(d)}</span><div><small>The model’s guess, next ${view.minutes} minutes</small><b>${g ? word(d) : 'Too few candles'}</b><span>${g ? `Its chance: ${chance.toFixed(1)}%${d ? '' : ', too close to call'}` : ''}</span></div></div>
-      <div class="ftt-meter" role="img" aria-label="Chance ${chance.toFixed(1)}%, break-even 54.1%"><i style="width:${Math.max(0, Math.min(100, (chance - 40) * 5))}%"></i><u style="left:70.5%"></u></div>
-      <div class="ftt-scale"><span>40%</span><span>Break-even 54.1%</span><span>60%</span></div>
-      ${right ? `<p>In the past test it was right ${right}% of the time at ${view.minutes} minutes.</p>` : ''}
-      <div class="ftt-votes">${g ? Object.entries(g.votes).filter(([k]) => k !== 'model').map(([k, v]) => `<span class="${cls(v)}" title="${esc(names[k]?.how || '')}">${esc(names[k]?.name || k)} <b>${v ? word(v) : '–'}</b></span>`).join('') : ''}</div>
-      <div class="ftt-go"><button type="button" class="ftt-btn up" data-dir="1" ${view.shut ? 'disabled' : ''}>${icon(1)} Up</button><button type="button" class="ftt-btn down" data-dir="-1" ${view.shut ? 'disabled' : ''}>${icon(-1)} Down</button></div>
-      <p class="ftt-shut">${view.shut ? esc(view.shut) : `Practice: 100 points, ends ${view.minutes} minutes after you press.`}</p>`);
+    if (!mine || !view) return;
+    const t = now();
+    const g = mine.signals.find(x => x.due > t);
+    const open = g && t < g.at + mine.enter_ms;
+    const rsi = view.guess?.rsi;
+    const test = tested(sym, mins);
+    $('call').className = `ftt-call ${g ? cls(g.dir) : ''}`;
+    // the parts that change every second are filled in below, so that the buttons are never rebuilt under a finger
+    put('call', `<div class="ftt-top"><span class="ftt-arrow">${icon(g?.dir || 0)}</span><div><small>${sym}, ${length(mins)}</small><b>${g ? (open ? `Buy ${word(g.dir)} now` : `${word(g.dir)} is running`) : view.guess ? 'Wait' : 'Loading'}</b><span id="hint"></span></div></div>
+      <div class="ftt-when"><div><small>Buy time</small><b class="num" id="w1"></b></div><div><small>${g ? 'Ends in' : 'Next check in'}</small><b class="num" id="w2"></b></div><div><small>End time</small><b class="num" id="w3"></b></div></div>
+      ${rsi === undefined ? '' : `<div class="ftt-rsi" role="img" aria-label="RSI ${rsi}. Up signal under 30, down signal over 70."><i></i><u style="left:${Math.max(1, Math.min(99, rsi))}%"></u></div><div class="ftt-scale"><span>Under 30: Up</span><span>RSI ${rsi.toFixed(1)}</span><span>Over 70: Down</span></div>`}
+      ${test ? `<p>In a year of past prices this signal was right <b>${test.right}%</b> of the time. ${test.right > about.break_even ? `Break-even is ${about.break_even}%, so the lead is thin.` : `That is <b>below</b> the ${about.break_even}% needed, so it lost.`}</p>` : ''}
+      <div class="ftt-go"><button type="button" class="ftt-btn up" data-dir="1">${icon(1)} Up</button><button type="button" class="ftt-btn down" data-dir="-1">${icon(-1)} Down</button></div>
+      <p>Practice buttons: 100 points, ends ${length(mins)} after you press. No money.</p>`);
+    const minute = Math.floor(t / 60000) * 60000 + 60000;
+    $('hint').textContent = g ? (open ? `${Math.ceil((g.at + mine.enter_ms - t) / 1000)} seconds left to buy` : 'Too late to join. Wait for the next one.') : 'No signal this minute';
+    $('w1').textContent = g ? clock(g.at) : clock(minute);
+    $('w2').textContent = left((g ? g.due : minute) - t);
+    $('w3').textContent = g ? clock(g.due) : clock(minute + Number(mins) * 60000);
+    if (open && rung !== g.id) {
+      if (rung !== null || sound) ring(g.dir);
+      rung = g.id;
+    }
+    rung ??= 0;
+  }
+  let audio;
+  function ring(dir) {
+    if (!sound) return;
+    audio ||= new (window.AudioContext || window.webkitAudioContext)();
+    audio.resume?.();
+    [0, 0.18].forEach((at, i) => {
+      const o = audio.createOscillator();
+      const v = audio.createGain();
+      o.frequency.value = dir > 0 === Boolean(i) ? 880 : 587;
+      v.gain.setValueAtTime(0.15, audio.currentTime + at);
+      v.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + at + 0.16);
+      o.connect(v).connect(audio.destination);
+      o.start(audio.currentTime + at);
+      o.stop(audio.currentTime + at + 0.17);
+    });
+  }
+
+  const RES = { WIN: ['Right', 'up'], LOSS: ['Wrong', 'down'], TIE: ['Same price', ''], VOID: ['No price', ''] };
+  function drawTimes() {
+    put('times', `<header><h2>Buy and end times</h2><span class="ftt-soft">${sym}, ${length(mins)}, India time</span></header>${mine.signals.length ? `<div class="ftt-rows">${mine.signals.map(g => {
+      const [t, c] = g.result ? RES[g.result] || RES.VOID : ['Running', 'run'];
+      return `<div><span class="ftt-dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${word(g.dir)}</b><small>${price(g.entry)}${g.exit ? ` → ${price(g.exit)}` : ''}</small></div><div><small>Buy</small><b class="num">${clock(g.at, false)}</b></div><div><small>End</small><b class="num">${clock(g.due, false)}</b></div><b class="ftt-out ${c}">${t}</b></div>`;
+    }).join('')}</div>` : `<div class="empty">No signal yet for this choice. They come when a price has moved fast, usually several times a day.</div>`}`);
   }
 
   function drawMine() {
     const total = mine.won + mine.lost;
-    const right = total ? Math.round((1000 * mine.won) / total) / 10 : null;
-    const left = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-    const RES = { WIN: ['Right', 'up', `+${mine.stake * 0.85}`], LOSS: ['Wrong', 'down', `−${mine.stake}`], TIE: ['Same price', '', '0'], VOID: ['No price', '', '0'] };
-    put('mine', `<header><h2>Your practice</h2><b class="num">${inr(mine.points, 0)} points</b></header>
-      <div class="ftt-stats"><div><small>Right</small><b class="up">${mine.won}</b></div><div><small>Wrong</small><b class="down">${mine.lost}</b></div><div><small>Hit rate</small><b>${right === null ? '—' : `${right}%`}</b></div></div>
+    put('mine', `<header><h2>Your practice</h2><b class="num">${mine.points.toLocaleString('en-IN')} points</b></header>
+      <div class="ftt-stats"><div><small>Right</small><b class="up">${mine.won}</b></div><div><small>Wrong</small><b class="down">${mine.lost}</b></div><div><small>Hit rate</small><b>${total ? `${Math.round((1000 * mine.won) / total) / 10}%` : '—'}</b></div></div>
       ${mine.open.map(g => {
         const s = g.price === null ? 0 : Math.sign(g.price - g.entry) * g.dir;
-        const part = Math.max(0, Math.min(100, ((g.due - mine.now) / (g.minutes * 60000)) * 100));
-        return `<div class="ftt-run ${s > 0 ? 'good' : s < 0 ? 'poor' : ''}"><span class="ftt-dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${esc(g.symbol)}</b><small>from ${price(g.entry)}, now ${price(g.price)}</small></div><b class="num">${g.due > mine.now ? left(g.due - mine.now) : 'Ending…'}</b><i style="width:${part}%"></i></div>`;
+        return `<div class="ftt-run ${s > 0 ? 'good' : s < 0 ? 'poor' : ''}"><span class="ftt-dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${g.symbol}, ${g.minutes} min</b><small>from ${price(g.entry)}, now ${price(g.price)}</small></div><b class="num">${g.due > now() ? left(g.due - now()) : 'Ending…'}</b></div>`;
       }).join('')}
-      ${mine.recent.length ? `<ul class="ftt-list">${mine.recent.map(g => { const [t, c, pts] = RES[g.result] || RES.VOID; return `<li><span class="ftt-dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${esc(g.symbol)}</b><small>${g.minutes} min, ${price(g.entry)} → ${price(g.exit)}</small></div><div class="ftt-res"><b class="${c}">${t}</b><small>${pts} · ${clock(g.due)}</small></div></li>`; }).join('')}</ul>`
-        : mine.open.length ? '' : '<div class="empty">No guesses yet. Press Up or Down to try one.</div>'}`);
+      ${mine.recent.length ? `<ul class="ftt-list">${mine.recent.map(g => { const [t, c] = RES[g.result] || RES.VOID; return `<li><span class="ftt-dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${g.symbol}, ${g.minutes} min</b><small>${price(g.entry)} → ${price(g.exit)}</small></div><div class="ftt-res"><b class="${c}">${t}</b><small>${{ WIN: '+85', LOSS: '−100' }[g.result] || '0'} · ${clock(g.due, false)}</small></div></li>`; }).join('')}</ul>` : mine.open.length ? '' : '<div class="empty">No guesses yet. Press Up or Down to try one.</div>'}`);
   }
 
   function drawClaude() {
     const c = view.claude;
-    const RES = { WIN: '<b class="up">It was right</b>', LOSS: '<b class="down">It was wrong</b>', TIE: 'The price ended the same', VOID: 'No price at the end', PASS: 'No guess to score' };
+    const END = { WIN: '<b class="up">It was right.</b>', LOSS: '<b class="down">It was wrong.</b>', TIE: 'The price ended the same.', VOID: 'No price at the end.', PASS: '' };
     const rec = about?.live['claude|all'];
-    put('claude', `<header><h2>Ask Claude</h2>${rec ? `<span class="muted">Right ${rec.right}% of ${rec.n}</span>` : ''}</header>
-      ${c ? `<div class="ftt-said ${cls(c.dir)}"><span class="ftt-dot ${cls(c.dir)}">${icon(c.dir)}</span><div><b>${word(c.dir)}${c.dir ? `, ${c.confidence}% sure` : ''}</b><small>${esc(view.symbol)}, ${view.minutes} min, asked at ${clock(c.at)}</small></div></div>
-        <p>${esc(c.reason)}</p><p class="muted">What could make it wrong: ${esc(c.against)}</p><p class="muted">${c.result ? RES[c.result] : c.dir ? `Scored at ${clock(c.due)}.` : 'No guess to score.'}</p>` : `<p class="muted">Claude reads the last candles, the model and every rule for ${esc(view.symbol)}, then says up, down or no guess. “No guess” is a normal answer.</p>`}
-      <button type="button" class="btn main" id="ask" ${asking || view.asking || view.shut ? 'disabled' : ''}>${asking || view.asking ? 'Claude is reading…' : `Ask about ${esc(view.symbol)}`}</button>${view.shut ? `<p class="muted ftt-small">${esc(view.shut)}</p>` : ''}`);
+    const busy = asking || view.asking;
+    put('claude', `<header><h2>Ask Claude</h2>${rec ? `<span class="ftt-soft">Right ${rec.right}% of ${rec.n}</span>` : ''}</header>
+      ${c ? `<div class="ftt-said"><span class="ftt-dot ${cls(c.dir)}">${icon(c.dir)}</span><div><b>${word(c.dir)}${c.dir ? `, ${c.confidence}% sure` : ''}</b><small>${c.dir ? `Buy ${clock(c.at)}, ends ${clock(c.due)}` : `Asked at ${clock(c.at)}`}</small></div></div>
+        <p>${esc(c.reason)}</p><p class="ftt-soft">What could make it wrong: ${esc(c.against)}</p>${c.result && END[c.result] ? `<p>${END[c.result]}</p>` : ''}` : `<p class="ftt-soft">Claude reads the last 30 candles, the signal and every rule, then says up, down or no guess. “No guess” is a normal answer.</p>`}
+      <button type="button" class="btn main" id="ask" ${busy ? 'disabled' : ''}>${busy ? 'Claude is reading…' : `Ask about ${sym}, ${mins} min`}</button>`);
+  }
+
+  function drawProof() {
+    if (!about) return;
+    const day = iso => window.OB.day(iso);
+    put('proof', `<header><h2>Was the signal right?</h2></header><div class="ftt-proof"><span></span><small>Past year</small><small>Per ₹100 trade</small><small>Live here</small>${about.test.signal.map(r => {
+      const l = about.live[`signal|${r.coin}|${r.minutes}`];
+      return `<b>${r.coin} ${r.minutes} min</b><b class="${r.right > about.break_even ? 'up' : 'down'}">${r.right}%</b><span class="num">${r.per100 > 0 ? '+' : '−'}₹${Math.abs(r.per100).toFixed(1)}</span><span>${l ? `${l.right}% of ${l.n}` : 'None yet'}</span>`;
+    }).join('')}</div><p class="ftt-note">Break-even is ${about.break_even}% at an 85% payout. Tested on ${day(about.test.from)} to ${day(about.test.to)}, buying at the exact start of the minute on Binance prices. “Per ₹100 trade” is the average result on paper. Past results do not promise future ones.</p>`);
   }
 
   function drawRules() {
     if (!about) return;
     const names = { ...Object.fromEntries(Object.entries(about.rules).map(([k, r]) => [k, r.name])), together: 'All rules voting', coin: 'Coin flip' };
-    const rows = about.test.rows.filter(r => r.minutes === Number(table)).sort((a, b) => (b.right ?? 0) - (a.right ?? 0));
-    const bar = v => Math.max(0, Math.min(100, (v - 45) * 10)); // 45% to 55%
-    put('rules', `<p class="ftt-note">Past test: ${about.test.stocks} NSE stocks, ${window.OB.day(about.test.from)} to ${window.OB.day(about.test.to)}. The dark line is break-even, 54.1%. <b>No rule passes it.</b></p>
-      <div class="ftt-rules">${rows.map(r => {
-        const now = about.live[`${r.rule}|${table}`];
-        return `<div title="${esc(about.rules[r.rule]?.how || '')}"><b>${esc(names[r.rule])}</b><span class="ftt-bar"><i class="${r.right > 51 ? 'best' : ''}" style="width:${r.right ? bar(r.right) : 0}%"></i><u style="left:91%"></u></span><b class="num">${r.right ? `${r.right.toFixed(1)}%` : 'Never fired'}</b><small>${r.right ? `${r.per100 > 0 ? '+' : '−'}${Math.abs(r.per100).toFixed(1)} per 100` : ''}</small><small class="ftt-live">${now ? `Live ${now.right}% of ${now.n}` : 'Live: none yet'}</small></div>`;
-      }).join('')}</div>
-      <p class="ftt-note">“Live” counts guesses made by themselves after every 5-minute candle on ${about.watched.length} symbols while their market is open.</p>`);
-    put('skills', about.skills.map(s => `<div class="ftt-skill"><b>${esc({ 'ftt-basics': 'What the trade is', 'ftt-rules': 'What each rule is worth', 'ftt-honest-guess': 'How to give an honest guess' }[s.name] || s.name)}</b><span>${esc(s.description)}</span></div>`).join('') + '<p class="ftt-note">Only this page uses these skills. The AI Trader, which uses real money, does not.</p>');
+    const pos = v => Math.max(0, Math.min(100, (v - 44) * (100 / 12))); // 44% to 56%
+    const rows = about.test.rows.filter(r => r.minutes === Number(mins)).sort((a, b) => (b.guesses > 100) - (a.guesses > 100) || b.right - a.right);
+    put('rules', `<p class="ftt-note">BTC and ETH together, ${length(mins)}, last six months of the test. The dark line is break-even.</p><div class="ftt-rules">${rows.map(r => `<div title="${esc(about.rules[r.rule]?.how || '')}"><b>${esc(names[r.rule])}${r.rule === 'rsi' ? ' (the signal)' : ''}</b><span class="ftt-bar"><i class="${r.right > about.break_even && r.guesses > 100 ? 'best' : ''}" style="width:${r.guesses > 100 ? pos(r.right) : 0}%"></i><u style="left:${pos(about.break_even)}%"></u></span><b class="num">${r.guesses > 100 ? `${r.right.toFixed(1)}%` : 'Almost never'}</b></div>`).join('')}</div>`);
+    const title = { 'ftt-basics': 'What the trade is', 'ftt-rules': 'What each rule is worth', 'ftt-crypto-timing': 'When to buy and when it ends', 'ftt-honest-guess': 'How to give an honest guess' };
+    put('skills', about.skills.map(s => `<div class="ftt-skill"><b>${esc(title[s.name] || s.name)}</b><span>${esc(s.description.split('. Use ')[0])}.</span></div>`).join(''));
   }
 
   // ---- loading
   async function load() {
-    if (!symbols) {
-      symbols = await api('/api/radar/symbols');
-      const all = [...symbols.index, ...symbols.commodity, ...symbols.stock];
-      if (!all.length) {
-        symbols = null;
-        $('call').innerHTML = '<p>Prices are loading. This page opens by itself in a moment.</p>';
-        return;
-      }
-      $('names').innerHTML = all.map(r => `<option value="${esc(r.symbol)}">${esc(r.name || '')}</option>`).join('');
-      if (!all.some(r => r.symbol === sym)) {
-        const p = new Date(Date.now() + 330 * 60000);
-        const m = p.getUTCHours() * 60 + p.getUTCMinutes();
-        sym = (m >= 555 && m < 930 ? ['NIFTY'] : ['CRUDEOIL', 'GOLD', 'NIFTY']).find(s => all.some(r => r.symbol === s)) || all[0].symbol;
-      }
-      show();
-    }
-    const want = `${sym}|${mins}`;
-    const [v, a, m] = await Promise.all([api(`/api/ftt/view/${encodeURIComponent(sym)}?m=${mins}`), api('/api/ftt/about'), api(`/api/ftt/mine?s=${encodeURIComponent(sym)}`)]);
-    if (want !== `${sym}|${mins}`) return;
-    [view, about, mine] = [v, a, m];
-    $('notice').innerHTML = v.sample ? '<div class="banner"><span><b>Sample data.</b> Log in to Zerodha to practise on live prices.</span><a class="btn small main" href="/app/settings">Log in with Zerodha</a></div>' : '';
-    $('title').textContent = v.name && v.name !== v.symbol ? `${v.symbol} · ${v.name}` : v.symbol;
-    $('now').textContent = price(v.price);
-    drawChart(); drawCall(); drawMine(); drawClaude(); drawRules();
+    const want = sym + mins;
+    const [v, a, m] = await Promise.all([api(`/api/ftt/view/${sym}?m=${mins}`), api('/api/ftt/about'), api(`/api/ftt/mine?s=${sym}&m=${mins}`)]);
+    if (want !== sym + mins) return;
+    [view, about] = [v, a];
+    take(m);
+    $('title').textContent = `${v.name}, 1-minute candles`;
+    drawChart(); drawClaude(); drawProof(); drawRules();
   }
-  function show() {
-    $('quick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.value === sym)));
+  function take(m) {
+    mine = m;
+    skew = m.now - Date.now();
+    for (const c of COINS) $(`p${c}`).textContent = price(m.prices[c]);
+    $('now').textContent = price(m.prices[sym]);
+    put('notice', m.error && !m.prices[sym] ? `<div class="banner bad"><span><b>No live price.</b> ${esc(m.error)}. Trying again by itself.</span></div>` : '');
+    drawCall(); drawTimes(); drawMine(); drawLines();
   }
-  const redraw = () => load().catch(err => toast(err.message, true));
-  function choose(next) {
-    if (!next || next === sym) return;
-    sym = next;
-    store.set('fttSym', sym);
-    history.replaceState(null, '', `?s=${encodeURIComponent(sym)}`);
-    show();
-    redraw();
-  }
-  live(load);
+  const redraw = () => load().catch(err => toast(err.message));
   let reading = false;
-  setInterval(async () => {
-    if (document.hidden || reading || !view) return;
+  async function second() {
+    if (document.hidden || reading) return;
     reading = true;
     try {
-      const was = mine?.open.length;
-      const m = await api(`/api/ftt/mine?s=${encodeURIComponent(sym)}`);
-      mine = m;
-      if (m.price !== null && view.symbol === sym) { $('now').textContent = price(m.price); movePrice(m.price); }
-      drawMine();
-      drawLines();
-      if (was > m.open.length) redraw();
-    } catch { /* the next second tries again */ }
+      if (!view) await load();
+      else {
+        const want = sym + mins;
+        const m = await api(`/api/ftt/mine?s=${sym}&m=${mins}`);
+        if (want === sym + mins && view.symbol === sym) {
+          const last = view.bar;
+          const ended = view.claude && !view.claude.result && view.claude.due < m.now - 3000;
+          take(m);
+          movePrice(m.prices[sym]);
+          view.bar = m.bar;
+          if ((last !== undefined && last !== m.bar) || !view.candles.length || ended) await load();
+        }
+      }
+    } catch (err) {
+      put('notice', `<div class="banner bad"><span><b>Cannot reach the site.</b> ${esc(err.message)}</span></div>`);
+    }
     reading = false;
-  }, 1000);
+  }
+  setInterval(second, 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && view) redraw(); });
 
-  seg($('mins'), mins, v => { mins = v; store.set('fttMin', v); redraw(); });
-  seg($('table'), table, v => { table = v; store.set('fttTable', v); drawRules(); });
-  $('quick').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) choose(b.value); });
-  const find = () => {
-    const q = $('find').value.trim().toUpperCase();
-    const all = symbols ? [...symbols.index, ...symbols.commodity, ...symbols.stock] : [];
-    return all.find(r => r.symbol === q) || null;
+  const press = () => {
+    for (const [id, v] of [['coins', sym], ['mins', mins]]) $(id).querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.value === v)));
   };
-  $('find').addEventListener('input', () => { const r = find(); if (r) { $('find').value = ''; $('find').blur(); choose(r.symbol); } });
-  $('find').addEventListener('keydown', ev => {
-    if (ev.key !== 'Enter' || !symbols) return;
-    const q = $('find').value.trim().toUpperCase();
-    const r = q && [...symbols.index, ...symbols.commodity, ...symbols.stock].find(x => x.symbol.startsWith(q) || x.name?.toUpperCase().includes(q));
-    if (r) { $('find').value = ''; choose(r.symbol); } else if (q) toast(`Nothing found for “${q}”.`, true);
+  const pick = fn => ev => { const b = ev.target.closest('button'); if (b) { fn(b.value); rung = null; press(); redraw(); } };
+  $('coins').addEventListener('click', pick(v => { sym = v; store.set('fttCoin', v); }));
+  $('mins').addEventListener('click', pick(v => { mins = v; store.set('fttMinutes', v); }));
+  $('sound').addEventListener('click', () => {
+    sound = !sound;
+    $('sound').setAttribute('aria-pressed', String(sound));
+    $('sound').textContent = sound ? 'Sound on' : 'Sound off';
+    if (sound) ring(1);
   });
   page.addEventListener('click', async ev => {
     const go = ev.target.closest('[data-dir]');
     if (go) {
       go.disabled = true;
       try {
-        mine = await api('/api/ftt/guess', 'POST', { symbol: sym, minutes: Number(mins), dir: Number(go.dataset.dir) });
-        toast(`Practice guess started: ${sym} ${word(go.dataset.dir)}, ${mins} minutes.`);
-        drawMine();
-        drawLines();
+        take(await api('/api/ftt/guess', 'POST', { symbol: sym, minutes: Number(mins), dir: Number(go.dataset.dir) }));
+        toast(`Practice started: ${sym} ${word(go.dataset.dir)}, ${length(mins)}.`);
       } catch (err) {
-        toast(err.message, true);
+        toast(err.message);
       }
-      go.disabled = Boolean(view.shut);
+      go.disabled = false;
     }
     if (ev.target.id === 'ask') {
-      const [s, m] = [sym, mins];
+      const want = sym + mins;
       asking = true;
       drawClaude();
       try {
-        const v = await api('/api/ftt/claude', 'POST', { symbol: s, minutes: Number(m) });
-        if (s === sym && m === mins) view = v;
+        const v = await api('/api/ftt/claude', 'POST', { symbol: sym, minutes: Number(mins) });
+        if (want === sym + mins) view.claude = v.claude;
       } catch (err) {
-        toast(err.message, true);
+        toast(err.message);
       }
-      asking = false;
-      if (view.asking) view.asking = false;
+      asking = view.asking = false;
       drawClaude();
     }
   });
+  press();
+  second();
 })();

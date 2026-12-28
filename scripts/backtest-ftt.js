@@ -1,63 +1,44 @@
 'use strict';
 
 /**
- * Tests the /FTT page's rules on saved 5-minute candles and trains its small model (npm run backtest:ftt).
- * Writes src/ftt/model.json and src/ftt/results.json. The model learns from the first half of the days only;
- * every result is counted on the last half, which it never saw.
+ * Tests the /FTT page's rules on a year of 1-minute BTC and ETH candles from Binance's public data and trains its small
+ * model (npm run backtest:ftt). Writes src/ftt/model.json and src/ftt/results.json. The model learns from the first half
+ * of the year only; every rule is compared on the last half. One guess runs at a time per coin, length and rule.
  */
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const { KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, votes, combine } = require('../src/ftt/rules');
+const { COINS } = require('../src/ftt/feed');
 
-const DIR = path.join(process.cwd(), 'data', 'backtest-cache', '5m');
+const CACHE = path.join(process.cwd(), 'data', 'backtest-cache', 'crypto-1m');
 const OUT = path.join(__dirname, '..', 'src', 'ftt');
-const dayOf = t => new Date((t + 19800) * 1000).toISOString().slice(0, 10);
-const load = file => JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8')).bars.map(([t, o, h, l, c, v]) => ({ t, o, h, l, c, v }));
+const DAY = 86400000;
+const DAYS = 365;
+const PAGE = 1000 * 60000;
 const ALL = [...KEYS, 'together', 'coin'];
+const iso = t => new Date(t * 1000).toISOString();
 
-if (isMainThread) main();
-else parentPort.postMessage(workerData.weights ? test(workerData) : samples(workerData));
-
-/** fn(indicators, i, candles after which the guess ends, the move) for every guess that ends in its own session. */
-function each(files, use, fn) {
-  for (const file of files) {
-    const bars = load(file);
-    const x = indicators(bars);
-    const days = bars.map(b => dayOf(b.t));
-    for (let i = WARM_UP; i < bars.length; i++) {
-      if (!use(days[i])) continue;
-      for (const m of MINUTES) {
-        const j = i + m / 5;
-        if (j < bars.length && days[j] === days[i] && bars[j].t - bars[i].t === m * 60) fn(x, i, m, bars[j].c - bars[i].c, days[i]);
-      }
+async function load(coin, end) {
+  const file = path.join(CACHE, `${coin}.json`);
+  let rows = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
+  const from = end - DAYS * DAY;
+  if (rows.length && rows[0][0] * 1000 > from) rows = [];
+  const starts = [];
+  for (let t = rows.length ? (rows.at(-1)[0] + 60) * 1000 : from; t < end; t += PAGE) starts.push(t);
+  const pages = new Array(starts.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    while (next < starts.length) {
+      const i = next++;
+      const res = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${COINS[coin].pair}&interval=1m&limit=1000&startTime=${starts[i]}&endTime=${Math.min(end, starts[i] + PAGE) - 1}`);
+      if (!res.ok) throw new Error(`Binance answered HTTP ${res.status}`);
+      pages[i] = (await res.json()).map(b => [b[0] / 1000, +b[1], +b[2], +b[3], +b[4]]);
     }
-  }
-}
-
-function samples({ files, half }) {
-  const out = Object.fromEntries(MINUTES.map(m => [m, []]));
-  let n = 0;
-  each(files, d => d < half, (x, i, m, move) => { if (move && n++ % 4 === 0) out[m].push(...features(x, i), move > 0 ? 1 : 0); });
-  return Object.fromEntries(MINUTES.map(m => [m, Float32Array.from(out[m])]));
-}
-
-function test({ files, half, weights }) {
-  const out = {};
-  let seed = files.length * 7919 + 1;
-  const coin = () => ((seed = (seed * 48271) % 2147483647) & 1 ? 1 : -1);
-  each(files, d => d >= half, (x, i, m, move, day) => {
-    const v = votes(x, i, m, weights);
-    v.together = combine(v);
-    v.coin = coin();
-    for (const k of ALL) {
-      if (!v[k] || !move) continue; // a pass, or the same price: the stake comes back
-      const r = ((out[`${k}|${m}`] ||= {})[day] ||= [0, 0]);
-      r[v[k] === Math.sign(move) ? 0 : 1]++;
-    }
-  });
-  return out;
+  }));
+  rows = [...rows, ...pages.flat()].filter(b => b[0] * 1000 >= from);
+  fs.mkdirSync(CACHE, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(rows));
+  return rows.map(([t, o, h, l, c]) => ({ t, o, h, l, c }));
 }
 
 /** Logistic regression by gradient descent, with a little pull towards zero. */
@@ -79,34 +60,62 @@ function train(rows, size) {
   return w.map(v => Math.round(v * 1e5) / 1e5);
 }
 
+const share = ([w, l]) => ({ guesses: w + l, right: w + l ? Math.round((1000 * w) / (w + l)) / 10 : null, per100: w + l ? Math.round(((w * PAYOUT - l) / (w + l)) * 1000) / 10 : null });
+
 async function main() {
-  const files = fs.readdirSync(DIR).filter(f => f.endsWith('.json'));
-  const days = [...new Set(load(files[0]).map(b => dayOf(b.t)))].sort();
-  const half = days[Math.floor(days.length / 2)];
-  const n = Math.max(1, Math.min(8, os.cpus().length - 2));
-  const spread = data => Promise.all(Array.from({ length: n }, (_, i) => new Promise((resolve, reject) => {
-    new Worker(__filename, { workerData: { ...data, files: files.filter((_f, j) => j % n === i) } }).on('message', resolve).on('error', reject);
-  })));
-  const size = 10;
-  const parts = await spread({ half });
-  const weights = Object.fromEntries(MINUTES.map(m => {
-    const rows = new Float32Array(parts.reduce((s, p) => s + p[m].length, 0));
-    let at = 0;
-    for (const p of parts) { rows.set(p[m], at); at += p[m].length; }
-    return [m, train(rows, size)];
+  const end = Math.floor(Date.now() / DAY) * DAY;
+  const data = await Promise.all(Object.keys(COINS).map(async coin => {
+    const bars = await load(coin, end);
+    return { coin, bars, x: indicators(bars) };
   }));
-  const found = await spread({ half, weights });
-  const rows = ALL.flatMap(rule => MINUTES.map(minutes => {
-    const byDay = {};
-    for (const f of found) for (const [d, [w, l]] of Object.entries(f[`${rule}|${minutes}`] || {})) { byDay[d] = byDay[d] || [0, 0]; byDay[d][0] += w; byDay[d][1] += l; }
-    const list = Object.values(byDay);
-    const won = list.reduce((s, x) => s + x[0], 0);
-    const total = won + list.reduce((s, x) => s + x[1], 0);
-    return { rule, minutes, guesses: total, right: total ? Math.round((1000 * won) / total) / 10 : null, per100: total ? Math.round(((won * PAYOUT - (total - won)) / total) * 10000) / 100 : null,
-      good_days: list.filter(([w, l]) => (100 * w) / (w + l) > BREAK_EVEN).length, days: list.length };
-  }));
-  fs.writeFileSync(path.join(OUT, 'model.json'), `${JSON.stringify({ trained_before: half, weights })}\n`);
-  fs.writeFileSync(path.join(OUT, 'results.json'), `${JSON.stringify({ from: half, to: days.at(-1), stocks: files.length, payout: PAYOUT, break_even: BREAK_EVEN, rows }, null, 1)}\n`);
-  console.log(half, days.at(-1), 'break-even', BREAK_EVEN);
+  const half = (end - Math.floor(DAYS / 2) * DAY) / 1000;
+  const weights = {};
+  for (const m of MINUTES) {
+    const rows = [];
+    for (const { bars, x } of data) {
+      for (let i = WARM_UP; i + m < bars.length && bars[i + m].t < half; i += 2) {
+        const move = bars[i + m].c - bars[i].c;
+        if (move) rows.push(...features(x, i), move > 0 ? 1 : 0);
+      }
+    }
+    weights[m] = train(Float32Array.from(rows), 10);
+  }
+  const late = {}; // rule|minutes, last half
+  const year = {}; // the signal: coin|minutes, whole year
+  const months = {};
+  let seed = 7919;
+  for (const { coin, bars, x } of data) {
+    const free = {};
+    for (let i = WARM_UP; i < bars.length - 1; i++) {
+      for (const m of MINUTES) {
+        if (i + m >= bars.length || bars[i + m].t - bars[i].t !== m * 60) continue;
+        const move = Math.sign(bars[i + m].c - bars[i].c);
+        const v = votes(x, i, m, weights);
+        v.together = combine(v);
+        v.coin = (seed = (seed * 48271) % 2147483647) & 1 ? 1 : -1;
+        for (const k of ALL) {
+          if (!v[k] || (free[`${k}|${m}`] || 0) > i) continue;
+          free[`${k}|${m}`] = i + m;
+          if (!move) continue; // the same price: the stake comes back
+          const lost = v[k] === move ? 0 : 1;
+          if (bars[i].t >= half) (late[`${k}|${m}`] ||= [0, 0])[lost]++;
+          if (k === 'rsi') {
+            (year[`${coin}|${m}`] ||= [0, 0])[lost]++;
+            ((months[`${coin}|${m}`] ||= {})[iso(bars[i].t).slice(0, 7)] ||= [0, 0])[lost]++;
+          }
+        }
+      }
+    }
+  }
+  const rows = ALL.flatMap(rule => MINUTES.map(minutes => ({ rule, minutes, ...share(late[`${rule}|${minutes}`] || [0, 0]) })));
+  const signal = Object.keys(year).map(key => {
+    const list = Object.values(months[key]);
+    return { coin: key.split('|')[0], minutes: Number(key.split('|')[1]), ...share(year[key]), good_months: list.filter(([w, l]) => (100 * w) / (w + l) > BREAK_EVEN).length, months: list.length };
+  });
+  fs.writeFileSync(path.join(OUT, 'model.json'), `${JSON.stringify({ trained_before: iso(half).slice(0, 10), weights })}\n`);
+  fs.writeFileSync(path.join(OUT, 'results.json'), `${JSON.stringify({ from: iso(data[0].bars[0].t).slice(0, 10), half: iso(half).slice(0, 10), to: iso(data[0].bars.at(-1).t).slice(0, 10), payout: PAYOUT, break_even: BREAK_EVEN, signal, rows }, null, 1)}\n`);
+  console.table(signal);
   console.table(rows);
 }
+
+main();

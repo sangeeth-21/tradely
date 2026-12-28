@@ -32,12 +32,36 @@ const PAGES = [
   { paths: ['/app/xray'], title: 'X-Ray', script: 'xray.js', radar: true },
   { paths: ['/app/daytrader'], title: 'Day Trader', script: 'daytrader.js', radar: true },
   { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true, hero: true },
-  { paths: ['/FTT'], title: 'FTT Practice', script: 'ftt.js', radar: true, vendor: '/vendor/lightweight-charts.js', css: 'ftt.css' },
   { paths: ['/app/skills'], title: 'Skills', script: 'skills.js', radar: true },
   { paths: ['/app/learning'], title: 'Learning', script: 'learning.js' },
   { paths: ['/app/community'], title: 'Community', script: 'notes.js' },
   { paths: ['/app/feedback'], title: 'Feedback', script: 'notes.js' },
 ];
+
+// a site of its own: no menu, chat, alerts or market data from the pages above
+const FTT_PAGE = `<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>FTT Signals</title>
+<link rel="icon" href="/static/site/ftt.svg" type="image/svg+xml">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FTT Signals">
+<meta name="theme-color" content="#EEF0F3">
+<link rel="stylesheet" href="/vendor/fonts.css?v=2">
+<link rel="stylesheet" href="/theme-ob.css">
+<link rel="stylesheet" href="/static/site/site.css">
+<link rel="stylesheet" href="/static/site/radar.css">
+<link rel="stylesheet" href="/static/site/ftt.css">
+<script defer src="/static/site/common.js"></script>
+<script defer src="/vendor/lightweight-charts.js"></script>
+<script defer src="/static/site/ftt.js"></script>
+</head>
+<body class="site-page ftt-site"><main id="page" class="page"><noscript>This page needs JavaScript.</noscript></main></body>
+</html>`;
 
 // addresses people type or remember, sent on to the real page
 const SHORT_PATHS = {
@@ -51,7 +75,7 @@ const NOT_FOUND = {
   body: '<div class="head"><div><h1>Page not found</h1><p class="muted">Nothing lives at this address. Pick a page from the menu, or go back to Home.</p></div></div><a class="btn main" href="/">Go to Home</a>',
 };
 
-function renderPage({ title, script = '', bodyClass = '', body = '', radar = false, hero = false, vendor = '', css = '' }) {
+function renderPage({ title, script = '', bodyClass = '', body = '', radar = false, hero = false, vendor = '' }) {
   return `<!doctype html>
 <html lang="en" data-theme="light">
 <head>
@@ -71,7 +95,7 @@ function renderPage({ title, script = '', bodyClass = '', body = '', radar = fal
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <link rel="stylesheet" href="/theme-ob.css">
 <link rel="stylesheet" href="/static/site/site.css">
-${radar ? '<link rel="stylesheet" href="/static/site/radar.css">\n' : ''}${css ? `<link rel="stylesheet" href="/static/site/${css}">\n` : ''}<link rel="stylesheet" href="/rail.css">
+${radar ? '<link rel="stylesheet" href="/static/site/radar.css">\n' : ''}<link rel="stylesheet" href="/rail.css">
 <link rel="stylesheet" href="/chat.css">
 <script defer src="/market-hours.js"></script>
 <script defer src="/nav-rail.js"></script>
@@ -86,4 +110,4 @@ ${vendor ? `<script defer src="${vendor}"></script>\n` : ''}${radar ? '<script d
 </html>`;
 }
 
-module.exports = { PAGES, SHORT_PATHS, NOT_FOUND, renderPage };
+module.exports = { PAGES, FTT_PAGE, SHORT_PATHS, NOT_FOUND, renderPage };

@@ -471,6 +471,14 @@ class TradingAgent {
     return n;
   }
 
+  /** The Sell now button of one stock. */
+  async sellOne(id) {
+    if (!Number.isInteger(id)) throw bad('Choose a stock to sell.'); // never read as "all of them"
+    if (!this.store.open().some(t => t.id === id)) throw bad('This stock is already sold.');
+    if (!await this.closeAll('MANUAL', [id])) throw bad('Zerodha did not take the sell order. Try again, or sell it in Kite.');
+    return { ok: true };
+  }
+
   // ------------------------------------------------------------------ new trades
 
   async think() {
@@ -786,7 +794,7 @@ class TradingAgent {
       today: this.today(a),
       stats: { closed: closed.length, win_rate: closed.length ? Math.round((wins.length / closed.length) * 1000) / 10 : null, profit_factor: lost > 0 ? r2(sum(wins, 'net') / lost) : null, charges: sum(closed, 'charges'), expectancy: closed.length ? r2(a.realised / closed.length) : null, drawdown: r2(drawdown), curve },
       limits: { risk: r2((a.equity * this.settings.risk_pct) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
-      open: a.open.map(t => ({ ...t, pnl: this.unrealised(t) })), orders: this.orders(), settings: this.settings, margin_example: marginExample(this.settings, day, a.equity), models: claude.MODELS, ranges: LIMITS,
+      open: a.open.map(t => ({ ...t, pnl: this.unrealised(t), selling: this.closing.has(this.exitOrder(t)?.id) })), orders: this.orders(), settings: this.settings, margin_example: marginExample(this.settings, day, a.equity), models: claude.MODELS, ranges: LIMITS,
     };
   }
 

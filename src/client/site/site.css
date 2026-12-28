@@ -191,6 +191,7 @@ body.ob-page { box-sizing: border-box; height: 100dvh; min-height: 0; overflow: 
 .holds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; } .holds:empty, .brief .holds { display: none; }
 .hold { padding: 14px 18px; border: 1px solid #D3E9DF; border-radius: 22px; background: #fff; box-shadow: var(--lift); } .panel .hold { box-shadow: none; background: #F7FBF9; }
 .hold-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; } .hold-top:first-child b { font-size: 19px; font-weight: 800; } .hold-top b b { font-size: inherit; } .hold-top > :last-child { flex: none; white-space: nowrap; }
+.hold-sell { display: grid; gap: 6px; margin-top: 12px; } .sell-now { width: 100%; background: var(--ink); border-color: var(--ink); color: #fff; } .sell-now:disabled { opacity: .55; }
 .track { position: relative; height: 8px; margin: 16px 0 10px; border-radius: 99px; background: linear-gradient(90deg, #F6C9CC, #EEF0F3 45%, #BFE6D5); }
 .track i { position: absolute; top: 50%; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgba(16, 24, 40, .3); transition: left .4s; } .track .good { background: #17996B; } .track .poor { background: #D1334B; }
 .track u { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #7B8494; }

@@ -319,6 +319,26 @@ test('a thin book fills partly; Claude may close early; the close button works',
   assert.equal(y.agent.history()[0].exit_reason, 'MANUAL');
 });
 
+test('Sell now sells only that stock, once, and a wrong id never sells anything', async t => {
+  const x = many(t, ['BIG', 'MID', 'LOW'], { prefer: 'cheap', max_open: 3 });
+  await x.step('10:00');
+  await x.step('10:01');
+  const held = x.agent.store.open();
+  assert.ok(held.length > 1);
+  for (const id of [undefined, null, 'all', 99999, String(held[0].id)]) await assert.rejects(x.agent.sellOne(id), /Choose a stock|already sold/);
+  assert.equal(x.agent.store.open().length, held.length);
+  const orders = x.z.orders.length;
+  const sent = x.z.sent.length;
+  await Promise.all([x.agent.sellOne(held[0].id), x.agent.sellOne(held[0].id)]);
+  assert.equal(x.z.orders.length, orders, 'the waiting stop became the sale: no second order');
+  assert.deepEqual(x.z.sent.slice(sent).map(o => [o.mode, o.order_type]), [['modify', 'MARKET']], 'pressed twice, sent once');
+  assert.deepEqual(x.agent.status().open.filter(o => o.selling).map(o => o.id), [held[0].id]);
+  await x.agent.watch();
+  assert.deepEqual(x.agent.store.open().map(o => o.id), held.slice(1).map(o => o.id));
+  assert.equal(x.agent.history()[0].exit_reason, 'MANUAL');
+  await assert.rejects(x.agent.sellOne(held[0].id), /already sold/);
+});
+
 test('no order without its own approval, never two on one approval, and the audit trail cannot be edited', async t => {
   const { agent } = rig(t);
   const first = agent.store.risk(setup(), 'FIRST', null, { approved: true });

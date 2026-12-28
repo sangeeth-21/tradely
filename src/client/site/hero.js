@@ -18,6 +18,30 @@
     return `${d ? `${d}d ` : ''}${two(Math.floor(s / 3600) % 24)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
   }
 
+  const sending = new Set(); // trades whose Sell now was just pressed
+  const failed = new Map(); // trade id -> why its sale did not go out
+  const sellRow = t => {
+    const busy = t.selling || sending.has(t.id);
+    return `<div class="hold-sell"><button type="button" class="btn sell-now" data-sell="${t.id}" ${busy ? 'disabled' : ''}>${busy ? 'Selling…' : t.dir > 0 ? 'Sell now' : 'Buy back now'}</button>${failed.has(t.id) ? `<small class="down" role="alert">${esc(failed.get(t.id))}</small>` : ''}</div>`;
+  };
+  document.addEventListener('click', async ev => { // works for the cards on Home and on the AI Trader page
+    const btn = ev.target.closest?.('[data-sell]');
+    if (!btn || btn.disabled) return;
+    const id = Number(btn.dataset.sell);
+    sending.add(id);
+    failed.delete(id);
+    btn.disabled = true;
+    btn.textContent = 'Selling…';
+    try {
+      await api('/api/agent/sell', 'POST', { id });
+      setTimeout(() => sending.delete(id), 3000); // by then the status itself says it
+    } catch (err) {
+      sending.delete(id);
+      failed.set(id, err.message);
+      setTimeout(() => failed.delete(id), 15000);
+    }
+  });
+
   /** One held stock: its result, and where the price stands between the two selling prices. */
   function holdCard(t) {
     const [lo, hi] = [Math.min(t.stop, t.target), Math.max(t.stop, t.target)];
@@ -26,7 +50,7 @@
     return `<article class="hold"><div class="hold-top"><b>${esc(t.label)}</b><b>${pl(t.pnl)}</b></div>
       <div class="hold-top muted"><span>${inr(t.qty, 0)} ${t.dir > 0 ? 'bought' : 'sold short'} at ${rs(t.entry)}</span><span>now <b>${rs(t.last)}</b></span></div>
       <div class="track" role="img" aria-label="Price ${rs(t.last)}, between ${rs(lo)} and ${rs(hi)}"><u style="left:${at(t.entry)}%"></u><i class="${t.pnl >= 0 ? 'good' : 'poor'}" style="left:${at(t.last)}%"></i></div>
-      <div class="hold-top ends">${end(lo)}${end(hi)}</div></article>`;
+      <div class="hold-top ends">${end(lo)}${end(hi)}</div>${sellRow(t)}</article>`;
   }
 
   /** Draws into el. onChange runs after the user switched the trader or saved the margins. */

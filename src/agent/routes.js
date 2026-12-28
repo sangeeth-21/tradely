@@ -33,6 +33,7 @@ function mountAgent(app, agent) {
   app.post('/api/kite/test-order', wrap(() => agent.testOrder()));
   app.post('/api/agent/stop', wrap(req => agent.setKilled(req.body?.on === true)));
   app.post('/api/agent/close', wrap(async () => ({ closed: await agent.closeAll() })));
+  app.post('/api/agent/sell', wrap(req => agent.sellOne(req.body?.id)));
   app.post('/api/agent/settings', wrap(req => agent.updateSettings(req.body)));
   app.post('/api/agent/claude-key', wrap(req => agent.setClaudeKey(req.body?.key)));
   app.post('/api/agent/claude-login', wrap(() => agent.claudeLogin.start()));

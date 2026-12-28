@@ -92,6 +92,7 @@ test('FTT signals: buy time and end time, one at a time, scored on the closing p
   assert.deepEqual([s[0].dir, s[0].at, s[0].due, s[0].entry], [1, T0, T0 + 300000, x.path(-1)]);
   for (let i = 0; i < 4; i++) await x.go(60000);
   assert.equal(x.ftt.mine('BTC', 5).signals.length, 1, 'the first is still running');
+  assert.deepEqual([x.ftt.mine('ETH', 5).calls.BTC.dir, x.ftt.mine('ETH', 5).calls.BTC.due], [1, T0 + 300000]);
   await x.go(60000);
   const later = x.ftt.mine('BTC', 5).signals;
   assert.deepEqual([later.length, later[1].result, later[1].exit, later[0].at], [2, 'LOSS', x.path(4), T0 + 300000]);
@@ -160,7 +161,8 @@ test('FTT stays apart: no broker, no platform, no Tradely parts, and its skills 
     assert.equal(res.status, 200, p);
     assert.ok(!/Tradely|nav-rail|chat\.js|rail-alerts|splash|radar\.js/.test(await res.text()), p);
   }
-  assert.ok(!(await (await fetch(`${base}/nav-rail.js`)).text()).includes('FTT'));
+  assert.ok((await (await fetch(`${base}/nav-rail.js`)).text()).includes("'/FTT'"), 'Tradely links to it');
+  assert.ok((await (await fetch(`${base}/static/site/ftt.js`)).text()).includes('Switch to Tradely'), 'and back');
   assert.equal((await fetch(`${base}/app/ftt`, { redirect: 'manual' })).headers.get('location'), '/FTT');
   for (const p of ['/static/site/ftt.css', '/static/site/ftt.svg', '/api/ftt/about', '/api/ftt/view/BTC?m=5', '/api/ftt/mine?s=ETH&m=1', '/api/ftt/auto']) assert.equal((await fetch(base + p)).status, 200, p);
   assert.equal((await fetch(`${base}/api/ftt/view/NIFTY`)).status, 404);

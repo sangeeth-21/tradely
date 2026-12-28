@@ -248,6 +248,7 @@ class Ftt {
     return {
       now: this.now(), enter_ms: ENTER_MS, prices: Object.fromEntries(SYMBOLS.map(s => [s, this.price(s)?.ltp ?? null])), bar: this.feed.finished(symbol).at(-1)?.t ?? null, error: this.feed.error || null,
       signals: this.all(`SELECT id, at, due, dir, entry, exit, result FROM ftt_guesses WHERE source = 'signal' AND symbol = ? AND minutes = ? ORDER BY at DESC LIMIT 12`, symbol ?? '', minutes),
+      calls: Object.fromEntries(SYMBOLS.map(s => [s, this.all(`SELECT at, due, dir FROM ftt_guesses WHERE source = 'signal' AND symbol = ? AND minutes = ? AND due > ? LIMIT 1`, s, minutes, this.now())[0] || null])),
       auto: this.account(), open: running, won: n('WIN'), lost: n('LOSS'), points: Math.round(START + n('WIN') * STAKE * PAYOUT - n('LOSS') * STAKE - running.length * STAKE), stake: STAKE,
       recent: this.all(`SELECT * FROM ftt_guesses WHERE source = 'you' AND symbol IN ('BTC', 'ETH') AND result IS NOT NULL ORDER BY due DESC LIMIT 10`),
     };

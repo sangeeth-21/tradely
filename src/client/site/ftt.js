@@ -46,21 +46,22 @@
   const line = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   page.innerHTML = `
     <aside class="menu" id="menu"><div class="brand"><span>${icon(1)}${icon(-1)}</span><h1>FTT Signals</h1></div>
-      <nav aria-label="FTT menu">${Object.entries(VIEWS).map(([v, [t, d]]) => `<a href="#/${v}" id="to-${v}">${line(d)}${t}</a>`).join('')}</nav><p>Practice only. No money and no link to a trading platform.</p></aside>
+      <nav aria-label="FTT menu">${Object.entries(VIEWS).map(([v, [t, d]]) => `<a href="#/${v}" id="to-${v}">${line(d)}${t}</a>`).join('')}<a class="other" href="/">${line('<path d="M7 7h13l-4-4M17 17H4l4 4"/>')}Switch to Tradely</a></nav><p>Practice only. No money and no link to a trading platform.</p></aside>
     <div class="shade" id="shade" hidden></div>
     <div class="body">
+    <nav class="switch-site" aria-label="Choose a site"><a href="/">Tradely</a><a href="/FTT" aria-current="page">FTT Signals</a></nav>
     <header class="bar"><button type="button" class="burger" id="burger" aria-controls="menu" aria-expanded="false">${line('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>Menu</span></button><h2 id="where">Trade</h2>
-      <div class="coins" id="coins" role="group" aria-label="Coin">${COINS.map(c => `<button type="button" value="${c}"><b>${c}</b><span id="p${c}">—</span></button>`).join('')}</div>
+      <div class="coins" id="coins" role="group" aria-label="Coin">${COINS.map(c => `<button type="button" value="${c}"><b>${c}</b><span><span id="p${c}">—</span><small id="c${c}"></small></span></button>`).join('')}</div>
       <div class="points"><small>Today, India time</small><b id="clock">—</b></div></header>
     <div id="notice" role="status"></div>
     <div class="pane" id="trade">
-      <a class="strip" id="strip" href="#/auto"></a>
+      <section class="call" id="call" aria-live="polite"><p>Loading prices…</p></section>
       <div class="desk">
         <section class="chart card"><header><h2 id="title">—</h2><b id="now">—</b></header><div id="chart" role="img" aria-label="1-minute candlestick chart. Green candles rose, red candles fell."></div><p class="key"><i class="rise"></i>Up <i class="fall"></i>Down <span>Dashed lines: where the next signal would come</span></p></section>
         <aside class="side">
           <div class="set"><div class="seg" id="mins" role="group" aria-label="Trade length">${buttons([['1', '1 min'], ['5', '5 min'], ['15', '15 min']])}</div><button type="button" class="sound" id="sound" aria-pressed="false">Sound off</button></div>
-          <section class="call" id="call"><p>Loading prices…</p></section>
           <div class="trade"><p id="stake"></p><button type="button" class="go rise" data-dir="1">${icon(1)} Up</button><button type="button" class="go fall" data-dir="-1">${icon(-1)} Down</button></div>
+          <a class="strip" id="strip" href="#/auto"></a>
         </aside>
       </div>
     </div>
@@ -99,16 +100,16 @@
   let ui = null;
   const RED = '#D3122A';
   const GREEN = '#0A7D45';
-  const LINE = '#F6E1E4';
+  const LINE = '#F3E6D5';
   const tint = d => (d > 0 ? GREEN : RED);
   function drawChart() {
     if (!view.candles.length) return;
     if (!ui) {
       const chart = window.LightweightCharts.createChart($('chart'), {
-        autoSize: true, layout: { background: { type: 'solid', color: '#ffffff' }, textColor: '#7A5A5E', fontFamily: '"Inter Tight", system-ui, sans-serif' }, grid: { vertLines: { visible: false }, horzLines: { color: LINE } },
+        autoSize: true, layout: { background: { type: 'solid', color: '#ffffff' }, textColor: '#6F5D49', fontFamily: '"Inter Tight", system-ui, sans-serif' }, grid: { vertLines: { visible: false }, horzLines: { color: LINE } },
         timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6, borderColor: LINE }, rightPriceScale: { borderColor: LINE },
       });
-      ui = { chart, lines: [], candles: chart.addCandlestickSeries({ upColor: GREEN, downColor: RED, borderVisible: false, wickUpColor: GREEN, wickDownColor: RED, priceLineColor: '#2A1013' }) };
+      ui = { chart, lines: [], candles: chart.addCandlestickSeries({ upColor: GREEN, downColor: RED, borderVisible: false, wickUpColor: GREEN, wickDownColor: RED, priceLineColor: '#261A0D' }) };
     }
     ui.candles.setData(view.candles.map(([t, open, high, low, close]) => ({ time: t + IST, open, high, low, close })));
     if (ui.symbol !== view.symbol) ui.chart.timeScale().setVisibleLogicalRange({ from: view.candles.length - (innerWidth > 760 ? 90 : 48), to: view.candles.length + 5 });
@@ -146,26 +147,45 @@
   function drawCall() {
     if (!mine || !view) return;
     const t = now();
+    const start = Math.floor(t / 60000) * 60000;
+    const minute = start + 60000;
     const g = mine.signals.find(x => x.due > t);
     const open = g && t < g.at + mine.enter_ms;
     const lv = view.guess?.levels;
-    const test = tested(sym, mins);
-    $('call').className = `call ${g ? cls(g.dir) : ''} ${open ? 'open' : ''}`;
-    put('call', `<div class="top"><span class="arrow">${icon(g?.dir || 0)}</span><div><small>${sym}, ${length(mins)}</small><b>${g ? (open ? `Buy ${word(g.dir)} now` : `${word(g.dir)} is running`) : view.guess ? 'Wait' : 'Loading'}</b><span id="hint"></span></div></div>
-      <div class="when"><div><small>Buy time</small><b id="w1"></b></div><div><small>${g ? 'Ends in' : 'Next check'}</small><b id="w2"></b></div><div><small>End time</small><b id="w3"></b></div></div>
-      ${lv ? `<div class="zone" role="img" aria-label="Up signal under ${price(lv.up)}. Down signal over ${price(lv.down)}."><i></i><i></i><i></i><u id="here"><b id="hereP"></b></u></div><div class="scale"><span>Up signal<b>under ${price(lv.up)}</b></span><span>Down signal<b>over ${price(lv.down)}</b></span></div>` : ''}
-      ${test ? `<p>Right <b>${test.right}%</b> of the time in a year of past prices. ${test.right > about.break_even ? `Break-even is ${about.break_even}%, so the lead is thin.` : `That is <b>below</b> the ${about.break_even}% needed, so it lost.`}</p>` : ''}`);
-    $('stake').textContent = `Practice: 100 points, ends ${length(mins)} after you press`;
-    const minute = Math.floor(t / 60000) * 60000 + 60000;
-    $('hint').textContent = g ? (open ? `${Math.ceil((g.at + mine.enter_ms - t) / 1000)} seconds left to buy` : 'Too late to join. Wait for the next one.') : `Next decision at ${clock(minute)}`;
-    $('w1').textContent = g ? clock(g.at) : clock(minute);
-    $('w2').textContent = left((g ? g.due : minute) - t);
     const p = mine.prices[sym];
-    if (lv && p) { // the middle half of the scale is the quiet zone
-      $('here').style.left = `${Math.max(9, Math.min(91, 25 + (50 * (p - lv.up)) / (lv.down - lv.up)))}%`;
-      $('hereP').textContent = price(p);
+    const fresh = lv && p && (view.guess.t + 60) * 1000 === start; // the prices below belong to this minute
+    const soon = g || !fresh ? 0 : p < lv.up ? 1 : p > lv.down ? -1 : 0; // the signal that would come if the minute ended now
+    const test = tested(sym, mins);
+    const dir = g?.dir || soon;
+    const end = g ? g.due : minute + Number(mins) * 60000;
+    const say = !view.guess ? 'Loading' : open ? `Buy ${word(dir)} now` : g ? `${word(dir)} is running` : soon ? `Get ready: ${word(dir)}` : 'Wait';
+    $('call').className = `call ${g ? cls(g.dir) : soon ? 'ready' : ''} ${open ? 'open' : ''}`;
+    put('call', `<div class="top"><span class="arrow ${cls(dir)}">${icon(dir)}</span><div><small>Prediction for ${sym}, ${length(mins)}</small><b>${say}</b><span id="hint" aria-live="off"></span></div></div>
+      <div aria-live="off"><div class="when"><div><small>${g ? 'Buy time' : 'Next decision'}</small><b id="w1"></b></div><div><small>${g ? 'Ends in' : 'Decides in'}</small><b id="w2"></b></div><div><small>End time</small><b id="w3"></b></div></div><div class="prog"><i id="prog"></i></div></div>
+      ${lv ? `<div class="scales" aria-live="off"><div class="zone" role="img" aria-label="Up signal under ${price(lv.up)}. Down signal over ${price(lv.down)}."><i></i><i></i><i></i><u id="here"><b id="hereP"></b></u></div><div class="scale"><span>Up signal<b>under ${price(lv.up)}</b></span><span>Down signal<b>over ${price(lv.down)}</b></span></div></div>` : ''}
+      ${test ? `<p>In a year of past prices this signal was right <b>${test.right}%</b> of the time. ${test.right > about.break_even ? `Break-even is ${about.break_even}%, so the lead is thin.` : `That is <b>below</b> the ${about.break_even}% needed, so it lost.`}</p>` : ''}`);
+    $('stake').textContent = `Practice: 100 points, ends ${length(mins)} after you press`;
+    let hint = 'Checking the last minute…';
+    if (open) hint = `${Math.ceil((g.at + mine.enter_ms - t) / 1000)} seconds left. It expects a ${dir > 0 ? 'higher' : 'lower'} price at ${clock(end)}`;
+    else if (g) hint = `Too late to join. It needs a price ${dir > 0 ? 'over' : 'under'} ${price(g.entry)} at the end`;
+    else if (soon) hint = `The signal comes if ${sym} is still ${dir > 0 ? `under ${price(lv.up)}` : `over ${price(lv.down)}`} at ${clock(minute)}`;
+    else if (fresh) hint = p - lv.up < lv.down - p ? `Nearest: Up, if ${sym} falls ${price(p - lv.up)} more` : `Nearest: Down, if ${sym} rises ${price(lv.down - p)} more`;
+    $('hint').textContent = hint;
+    if (lv && p) $('here').style.left = `${Math.max(12, Math.min(88, 25 + (50 * (p - lv.up)) / (lv.down - lv.up)))}%`; // the middle half is the quiet zone
+    if (lv) $('hereP').textContent = price(p);
+    $('w1').textContent = clock(g ? g.at : minute);
+    $('w2').textContent = left((g ? g.due : minute) - t);
+    $('w3').textContent = clock(end);
+    $('prog').style.width = `${Math.max(0, Math.min(100, (100 * (t - (g ? g.at : start))) / (g ? g.due - g.at : 60000)))}%`;
+    document.querySelectorAll('.go').forEach(b => {
+      b.classList.toggle('pick', Boolean(open) && Number(b.dataset.dir) === dir);
+      b.classList.toggle('dim', Boolean(open) && Number(b.dataset.dir) !== dir);
+    });
+    for (const c of COINS) {
+      const x = mine.calls[c];
+      $(`c${c}`).textContent = !x || x.due <= t ? 'Wait' : t < x.at + mine.enter_ms ? `Buy ${word(x.dir)} now` : `${word(x.dir)}, ${left(x.due - t)} left`;
+      $(`c${c}`).className = x && x.due > t ? cls(x.dir) : '';
     }
-    $('w3').textContent = g ? clock(g.due) : clock(minute + Number(mins) * 60000);
     if (open && rung !== g.id) {
       if (rung !== null || sound) ring(g.dir);
       rung = g.id;

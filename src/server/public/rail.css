@@ -96,3 +96,5 @@ body:not(.rail-expanded) .rail-badge { position: absolute; top: -2px; right: -2p
   .alert-tabs button { min-height: 44px; border: 1px solid #D9DCE3; border-radius: 99px; background: #fff; color: inherit; font: inherit; font-weight: 600; cursor: pointer; } .alert-tabs button[aria-pressed="true"] { background: #14161C; color: #fff; }
   .alert-cols { grid-template-columns: 1fr; } .alert-cols > section:not(.on), .alert-cols h3 { display: none; }
 }
+.site-switch { display: none; }
+@media (max-width: 760px) { .site-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: calc(10px + env(safe-area-inset-top)) 12px 0; padding: 4px; border: 1px solid #E1E4EA; border-radius: 99px; background: #fff; } .site-switch a { display: grid; place-items: center; min-height: 42px; border-radius: 99px; color: #14161C; font: 700 14px var(--f-ui, system-ui); text-decoration: none; } .site-switch a[aria-current] { background: #14161C; color: #fff; } }

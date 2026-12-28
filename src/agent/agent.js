@@ -247,7 +247,7 @@ class TradingAgent {
     const c = this.clock();
     return {
       ...a, cfg: this.settings, day: c.day, minute: c.minute, marketOpen: c.open, live: this.live(), enabled: this.settings.enabled && !this.blocked, killed: this.settings.killed,
-      firstEntry: FIRST_ENTRY, lastEntry: LAST_ENTRY, openPositions: a.open.length, busySymbols: new Set([...a.open, ...a.today].map(t => t.symbol)),
+      firstEntry: FIRST_ENTRY, lastEntry: LAST_ENTRY, openPositions: a.open.length, busySymbols: new Set([...a.open, ...(this.settings.retrade ? [] : a.today)].map(t => t.symbol)),
       usedSignals: new Set(a.today.map(t => t.signal_id)), failed: this.failedToday(c.day), now: this.now(),
     };
   }
@@ -445,7 +445,7 @@ class TradingAgent {
     if (row) this.store.update('agent_orders', row.id, { status: 'CANCELLED', note: 'The position was already closed' });
     const gone = this.left(t) - mine;
     const side = t.dir > 0 ? 'SELL' : 'BUY';
-    const ours = new Set(this.store.all('SELECT broker_id FROM agent_orders WHERE trade_id = ?', t.id).map(x => x.broker_id));
+    const ours = new Set(this.store.all('SELECT broker_id FROM agent_orders').map(x => x.broker_id)); // an earlier trade in this stock today is ours too
     const other = book.filter(x => x.symbol === t.symbol && x.side === side && x.filled && !ours.has(x.id)).pop();
     const reason = late ? 'LATE' : 'OUTSIDE';
     this.store.insert('agent_orders', { at: this.now(), risk_id: t.risk_id, trade_id: t.id, purpose: reason, key: t.key, side, qty: gone, limit_price: null, status: 'FILLED', filled: gone, price: other?.price || t.last || t.entry, note: other ? 'Closed outside this app' : 'Price estimated: Zerodha’s order book no longer shows it' });
@@ -988,6 +988,10 @@ class TradingAgent {
     if ('buy_rule' in body) {
       if (!['strength', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule or Claude');
       next.buy_rule = body.buy_rule;
+    }
+    if ('retrade' in body) {
+      if (![true, false, 'true', 'false'].includes(body.retrade)) throw bad('Choose whether to buy the same stock again');
+      next.retrade = String(body.retrade) === 'true';
     }
     if ('prefer' in body) {
       if (!['cheap', 'strong'].includes(body.prefer)) throw bad('Choose the cheapest or the strongest first');

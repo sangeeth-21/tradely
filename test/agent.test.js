@@ -115,7 +115,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', max_open: 1 };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1 };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -635,6 +635,31 @@ test('today: profit, loss, tax and result add up, and a restart keeps the buys a
   assert.deepEqual([alerts.items.map(a => [a.type, a.title, a.text, a.dir]).sort(), sent], [before.sort(), 0]);
   for (let i = 0; i < 400; i++) alerts.add('X', 'zone', 'z', '', 0, true);
   assert.equal(alerts.since(0).filter(a => a.type.startsWith('agent')).length, 5, 'market alerts never push the trades out');
+});
+
+test('a sold stock is bought again the same day on a new signal, never while it is held, and the losses in a row still stop it', async t => {
+  const x = many(t, ['A'], { retrade: true });
+  const signal = n => (x.setups = [{ ...x.setups[0], id: `A-strength-${n}`, entry: x.prices.A, reference: x.prices.A }]);
+  await x.step('10:00');
+  signal(2);
+  await x.step('10:05');
+  assert.equal(x.agent.store.trades().length, 1, 'still held');
+  x.prices.A = 106;
+  await x.step('10:07');
+  assert.deepEqual(x.held(), []);
+  signal(3);
+  await x.step('10:10');
+  assert.deepEqual([x.held(), x.agent.store.trades().length], [['A'], 1 + 1], 'bought again at the new price');
+  assert.equal(x.stops().join(), 'A');
+  for (const [n, sell, buy] of [[4, '10:12', '10:15'], [5, '10:17', '10:20']]) {
+    x.prices.A *= 0.96;
+    await x.step(sell);
+    signal(n);
+    await x.step(buy);
+  }
+  assert.deepEqual([x.held(), x.agent.account().lossesInRow, x.agent.store.trades().length], [[], 2, 3]);
+  assert.throws(() => x.agent.updateSettings({ retrade: 'maybe' }), e => e.status === 400);
+  assert.equal(x.agent.updateSettings({ retrade: 'false' }).settings.retrade, false);
 });
 
 test('after a restart with a stock held, the wallet still counts money added today', async t => {

@@ -13,6 +13,7 @@ const DEFAULTS = {
   risk_pct: 1, // of equity, per trade
   daily_loss_pct: 2,
   weekly_loss_pct: 5,
+  retrade: true, // a stock that was sold may be bought again the same day, on a new signal
   max_trades: 10, // a day
   max_open: 5, // stocks held at the same time; the wallet is shared out between them
   max_losses: 2, // in a row, then no more today
@@ -94,7 +95,7 @@ function evaluate(t, s, quote) {
   check('Trades today', s.tradesToday < cfg.max_trades, `${s.tradesToday} of ${cfg.max_trades}`);
   check('Losses in a row', s.lossesInRow < cfg.max_losses, `${s.lossesInRow} of ${cfg.max_losses}`);
   check('Room for another stock', s.openPositions < cfg.max_open, `${s.openPositions} of ${cfg.max_open} held`);
-  check('Not a repeat', !s.usedSignals.has(t.id) && !s.busySymbols.has(t.symbol), 'One trade per symbol a day');
+  check('Not a repeat', !s.usedSignals.has(t.id) && !s.busySymbols.has(t.symbol), cfg.retrade ? 'Not held now, and a new signal' : 'One trade per symbol a day');
 
   const tries = s.failed?.get(t.key) || 0;
   check('Orders accepted', tries < 2, `${tries} orders today bought nothing`);

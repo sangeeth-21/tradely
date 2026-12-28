@@ -89,7 +89,7 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } =
   let d;
   let w;
   let open = []; // held now, with the result each will have
-  let traded; // one trade a day in a stock
+  let traded; // one trade a day in a stock, unless cfg.retrade
   const trades = [];
   const settle = before => {
     for (const x of open.filter(o => o.until < before).sort((a, b) => a.until - b.until)) {
@@ -115,7 +115,7 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } =
       week = wk;
       w = { pnl: 0, start: equity };
     }
-    if (traded.has(s.symbol) || open.length >= cfg.max_open || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
+    if ((cfg.retrade ? open.some(o => o.trade.symbol === s.symbol) : traded.has(s.symbol)) || open.length >= cfg.max_open || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
     const reverse = flip && (Math.imul(i + 1, 2654435761) >>> 31) === 1;
     const t = reverse ? { dir: -s.dir, stop: 2 * s.entry - s.stop, target: 2 * s.entry - s.target, exit: s.flipped } : s;
     const x = { kind: 'stock', dir: t.dir, entry: s.entry, stop: t.stop, target: t.target, lot: 1 };

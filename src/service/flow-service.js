@@ -30,6 +30,7 @@ const { createSampleDataset } = require('../../data/sample-fixture');
 const FNO_STOCKS = require('../market/fno-sectors.json');
 const { RadarScanner } = require('../radar/scanner');
 const { DayTrader } = require('../daytrader');
+const { Ftt } = require('../ftt');
 const { TradingAgent } = require('../agent/agent');
 const { printDryRunSummary } = require('./dry-run-printer');
 
@@ -139,6 +140,7 @@ class TredyeFlowService {
     this.radar = new RadarScanner(this, { dir: path.dirname(this.livePathsDir), ...options.radar });
     this.agent = new TradingAgent(this, { dir: path.dirname(this.livePathsDir), ...options.agent });
     this.dayTrader = new DayTrader(this, { dir: path.dirname(this.livePathsDir), ...options.dayTrader });
+    this.ftt = new Ftt(this, options.ftt); // practice only
   }
 
   futOiFile(day = sessionDay(Date.now())) {
@@ -1705,6 +1707,7 @@ class TredyeFlowService {
     this.startPollLoop();
     this.radar.start();
     this.agent.start();
+    this.ftt.start();
   }
 
   /**
@@ -1715,6 +1718,7 @@ class TredyeFlowService {
   stop() {
     this.stopped = true;
     this.agent.stop();
+    this.ftt.stop();
     this.radar.stop();
     clearTimeout(this.backfillTimer);
     clearInterval(this.pollTimer);

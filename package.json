@@ -15,9 +15,10 @@
     "dry-run": "node --env-file-if-exists=.env src/index.js --dry-run",
     "set-password": "node scripts/set-password.js",
     "migrate": "node scripts/migrate-db.js",
-    "test": "node --test test/engine.test.js test/fixes.test.js test/ob-backtest.test.js test/orderblock-rules.test.js test/live-path.test.js test/oi-buildup.test.js test/feed-health.test.js test/rule-trend.test.js test/capture-preview.test.js test/env.test.js test/zerodha-mcp.test.js test/backtest-cache.test.js test/universe-fallback.test.js test/settings.test.js test/upstox-feed.test.js test/zone-setups.test.js test/site.test.js test/radar-engine.test.js test/radar.test.js test/agent.test.js test/daytrader.test.js test/skills.test.js test/public-url.test.js test/login.test.js",
+    "test": "node --test test/engine.test.js test/fixes.test.js test/ob-backtest.test.js test/orderblock-rules.test.js test/live-path.test.js test/oi-buildup.test.js test/feed-health.test.js test/rule-trend.test.js test/capture-preview.test.js test/env.test.js test/zerodha-mcp.test.js test/backtest-cache.test.js test/universe-fallback.test.js test/settings.test.js test/upstox-feed.test.js test/zone-setups.test.js test/site.test.js test/radar-engine.test.js test/radar.test.js test/agent.test.js test/daytrader.test.js test/skills.test.js test/public-url.test.js test/login.test.js test/ftt.test.js",
     "backtest:ob": "node --env-file-if-exists=.env scripts/backtest-ob.js",
     "backtest:agent": "node scripts/backtest-agent.js",
+    "backtest:ftt": "node scripts/backtest-ftt.js",
     "backtest:radar": "node --env-file-if-exists=.env scripts/backtest-radar.js",
     "backtest:trend": "node --env-file-if-exists=.env scripts/backtest-ob.js --days 90 --trend --quiet",
     "preview": "node --env-file-if-exists=.env scripts/capture-preview.js"

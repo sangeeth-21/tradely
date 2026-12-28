@@ -11,6 +11,7 @@ const { mountRadar } = require('../radar/routes');
 const { mountAgent } = require('../agent/routes');
 const { mountSkills } = require('../skills/routes');
 const { mountDayTrader } = require('../daytrader/routes');
+const { mountFtt } = require('../ftt');
 const { mountLogin, readLogin } = require('./login');
 const { cleanNote, NOTE_KINDS } = require('../engine/notes');
 const {
@@ -194,6 +195,7 @@ function createDashboardServer(appController) {
   mountAgent(app, appController.agent);
   mountSkills(app, appController.agent);
   mountDayTrader(app, appController.dayTrader);
+  mountFtt(app, appController.ftt);
 
   // Stock detail (candles + OBs + depth + profile)
   app.get(

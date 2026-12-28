@@ -69,7 +69,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 202 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 210 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
 | `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
@@ -91,6 +91,7 @@ Then open **http://localhost:4600** in your browser.
 - **`/app/charts?s=RELIANCE` — Charts:** 5-minute, 15-minute and 1-hour candles with order blocks, VWAP and levels, and an options helper.
 - **`/app/xray` — X-Ray:** every stock by move and setup strength, sector averages and breadth.
 - **`/app/daytrader` — Day Trader:** find a setup, plan the trade, and replay the rest of the day from the stock's own past candles.
+- **`/FTT` — FTT Practice:** guess up or down over 5, 15 or 30 minutes with practice points. No money, no broker and no outside platform. Shows how often the common rules are right (none reaches break-even; `npm run backtest:ftt` repeats the test) and keeps a live record. Claude answers with the three `ftt-*` skills.
 - **`/app/skills` — Skills:** The Claude skills on this computer, and six NSE trading skills (`src/skills/catalog/`) to install into `.claude/skills`. The AI Trader gets the text of the ones switched on; the risk limits stay in code.
 - **`/app/trader` — AI Trader:** Claude trades with the real money in the Zerodha account: balance, open position, market hours, every decision and risk check, the full trade history, and the test on past prices.
 - **`/app/learning` — Learning:** Six short lessons and a position-size calculator.

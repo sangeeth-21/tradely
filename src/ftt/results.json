@@ -1,0 +1,279 @@
+{
+ "from": "2026-11-11",
+ "to": "2026-12-24",
+ "stocks": 220,
+ "payout": 0.85,
+ "break_even": 54.1,
+ "rows": [
+  {
+   "rule": "trend",
+   "minutes": 5,
+   "guesses": 338042,
+   "right": 48.8,
+   "per100": -9.74,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "trend",
+   "minutes": 15,
+   "guesses": 334299,
+   "right": 49.4,
+   "per100": -8.6,
+   "good_days": 1,
+   "days": 31
+  },
+  {
+   "rule": "trend",
+   "minutes": 30,
+   "guesses": 322254,
+   "right": 49.6,
+   "per100": -8.28,
+   "good_days": 2,
+   "days": 31
+  },
+  {
+   "rule": "adx",
+   "minutes": 5,
+   "guesses": 232215,
+   "right": 49.6,
+   "per100": -8.29,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "adx",
+   "minutes": 15,
+   "guesses": 230699,
+   "right": 49.4,
+   "per100": -8.54,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "adx",
+   "minutes": 30,
+   "guesses": 224368,
+   "right": 49.2,
+   "per100": -8.98,
+   "good_days": 1,
+   "days": 31
+  },
+  {
+   "rule": "bollinger",
+   "minutes": 5,
+   "guesses": 58746,
+   "right": 47.5,
+   "per100": -12.07,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "bollinger",
+   "minutes": 15,
+   "guesses": 57302,
+   "right": 48.3,
+   "per100": -10.72,
+   "good_days": 1,
+   "days": 31
+  },
+  {
+   "rule": "bollinger",
+   "minutes": 30,
+   "guesses": 54988,
+   "right": 48.1,
+   "per100": -11,
+   "good_days": 3,
+   "days": 31
+  },
+  {
+   "rule": "ichimoku",
+   "minutes": 5,
+   "guesses": 257778,
+   "right": 49,
+   "per100": -9.41,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "ichimoku",
+   "minutes": 15,
+   "guesses": 254484,
+   "right": 49.6,
+   "per100": -8.2,
+   "good_days": 1,
+   "days": 31
+  },
+  {
+   "rule": "ichimoku",
+   "minutes": 30,
+   "guesses": 244916,
+   "right": 49.9,
+   "per100": -7.64,
+   "good_days": 2,
+   "days": 31
+  },
+  {
+   "rule": "combo",
+   "minutes": 5,
+   "guesses": 320660,
+   "right": 48.9,
+   "per100": -9.49,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "combo",
+   "minutes": 15,
+   "guesses": 316775,
+   "right": 49.4,
+   "per100": -8.63,
+   "good_days": 1,
+   "days": 31
+  },
+  {
+   "rule": "combo",
+   "minutes": 30,
+   "guesses": 305482,
+   "right": 49.6,
+   "per100": -8.32,
+   "good_days": 2,
+   "days": 31
+  },
+  {
+   "rule": "rsi",
+   "minutes": 5,
+   "guesses": 56573,
+   "right": 51,
+   "per100": -5.61,
+   "good_days": 3,
+   "days": 31
+  },
+  {
+   "rule": "rsi",
+   "minutes": 15,
+   "guesses": 56043,
+   "right": 50.4,
+   "per100": -6.83,
+   "good_days": 4,
+   "days": 31
+  },
+  {
+   "rule": "rsi",
+   "minutes": 30,
+   "guesses": 54680,
+   "right": 50.6,
+   "per100": -6.47,
+   "good_days": 9,
+   "days": 31
+  },
+  {
+   "rule": "rsi_ema",
+   "minutes": 5,
+   "guesses": 0,
+   "right": null,
+   "per100": null,
+   "good_days": 0,
+   "days": 0
+  },
+  {
+   "rule": "rsi_ema",
+   "minutes": 15,
+   "guesses": 0,
+   "right": null,
+   "per100": null,
+   "good_days": 0,
+   "days": 0
+  },
+  {
+   "rule": "rsi_ema",
+   "minutes": 30,
+   "guesses": 0,
+   "right": null,
+   "per100": null,
+   "good_days": 0,
+   "days": 0
+  },
+  {
+   "rule": "model",
+   "minutes": 5,
+   "guesses": 175106,
+   "right": 54,
+   "per100": -0.01,
+   "good_days": 17,
+   "days": 31
+  },
+  {
+   "rule": "model",
+   "minutes": 15,
+   "guesses": 177643,
+   "right": 53.8,
+   "per100": -0.38,
+   "good_days": 12,
+   "days": 31
+  },
+  {
+   "rule": "model",
+   "minutes": 30,
+   "guesses": 197146,
+   "right": 53.4,
+   "per100": -1.14,
+   "good_days": 14,
+   "days": 31
+  },
+  {
+   "rule": "together",
+   "minutes": 5,
+   "guesses": 346749,
+   "right": 49.4,
+   "per100": -8.57,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "together",
+   "minutes": 15,
+   "guesses": 347539,
+   "right": 49.9,
+   "per100": -7.69,
+   "good_days": 2,
+   "days": 31
+  },
+  {
+   "rule": "together",
+   "minutes": 30,
+   "guesses": 341784,
+   "right": 50,
+   "per100": -7.51,
+   "good_days": 3,
+   "days": 31
+  },
+  {
+   "rule": "coin",
+   "minutes": 5,
+   "guesses": 474659,
+   "right": 50,
+   "per100": -7.59,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "coin",
+   "minutes": 15,
+   "guesses": 469548,
+   "right": 50,
+   "per100": -7.51,
+   "good_days": 0,
+   "days": 31
+  },
+  {
+   "rule": "coin",
+   "minutes": 30,
+   "guesses": 452531,
+   "right": 49.9,
+   "per100": -7.62,
+   "good_days": 0,
+   "days": 31
+  }
+ ]
+}

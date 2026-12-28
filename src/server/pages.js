@@ -32,6 +32,7 @@ const PAGES = [
   { paths: ['/app/xray'], title: 'X-Ray', script: 'xray.js', radar: true },
   { paths: ['/app/daytrader'], title: 'Day Trader', script: 'daytrader.js', radar: true },
   { paths: ['/app/trader'], title: 'AI Trader', script: 'trader.js', radar: true, hero: true },
+  { paths: ['/FTT'], title: 'FTT Practice', script: 'ftt.js', radar: true, vendor: '/vendor/lightweight-charts.js', css: 'ftt.css' },
   { paths: ['/app/skills'], title: 'Skills', script: 'skills.js', radar: true },
   { paths: ['/app/learning'], title: 'Learning', script: 'learning.js' },
   { paths: ['/app/community'], title: 'Community', script: 'notes.js' },
@@ -41,6 +42,7 @@ const PAGES = [
 // addresses people type or remember, sent on to the real page
 const SHORT_PATHS = {
   '/home': '/',
+  '/app/ftt': '/FTT',
   ...Object.fromEntries(['orderblock', 'board', 'mcx', 'charts', 'xray', 'daytrader', 'trader', 'skills', 'learning', 'community', 'feedback'].map(p => [`/${p}`, `/app/${p}`])),
 };
 
@@ -49,7 +51,7 @@ const NOT_FOUND = {
   body: '<div class="head"><div><h1>Page not found</h1><p class="muted">Nothing lives at this address. Pick a page from the menu, or go back to Home.</p></div></div><a class="btn main" href="/">Go to Home</a>',
 };
 
-function renderPage({ title, script = '', bodyClass = '', body = '', radar = false, hero = false, vendor = '' }) {
+function renderPage({ title, script = '', bodyClass = '', body = '', radar = false, hero = false, vendor = '', css = '' }) {
   return `<!doctype html>
 <html lang="en" data-theme="light">
 <head>
@@ -69,7 +71,7 @@ function renderPage({ title, script = '', bodyClass = '', body = '', radar = fal
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <link rel="stylesheet" href="/theme-ob.css">
 <link rel="stylesheet" href="/static/site/site.css">
-${radar ? '<link rel="stylesheet" href="/static/site/radar.css">\n' : ''}<link rel="stylesheet" href="/rail.css">
+${radar ? '<link rel="stylesheet" href="/static/site/radar.css">\n' : ''}${css ? `<link rel="stylesheet" href="/static/site/${css}">\n` : ''}<link rel="stylesheet" href="/rail.css">
 <link rel="stylesheet" href="/chat.css">
 <script defer src="/market-hours.js"></script>
 <script defer src="/nav-rail.js"></script>

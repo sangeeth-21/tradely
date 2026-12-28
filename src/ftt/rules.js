@@ -21,6 +21,29 @@ const RULES = {
 };
 const KEYS = Object.keys(RULES);
 
+/**
+ * The bots. Each gives a pull at candle i: 1 or more is an Up trade, -1 or less a Down trade, anything between is how close it is.
+ * f: the readings of features(), push: the weighed sum of all strategies for that coin.
+ */
+const BOTS = {
+  all: { name: 'All-in-one', how: 'Weighs every strategy together and trades only on a clear lead.', pull: (x, i, f, push) => push },
+  rsi: { name: 'RSI turn', how: 'Up when RSI falls under 30, Down when it rises over 70.', pull: (x, i) => (50 - x.rsi[i]) / 20 },
+  far: { name: 'Stretched price', how: 'Trades against a price that is 4 usual candles away from its 21-minute average.', pull: (x, i) => (x.e21[i] - x.c[i]) / (x.atr[i] || 1e9) / 4 },
+  band: { name: 'Band turn', how: 'Trades against a price far outside its Bollinger band.', pull: (x, i, f) => -f[9] / 2.5 },
+  rush: { name: 'Fast move', how: 'Trades against a very fast 3-minute rise or fall.', pull: (x, i, f) => -f[2] / 2 },
+  tired: { name: 'Tired trend', how: 'Trades against a trend that is already very strong (ADX over 35).', pull: (x, i) => (-x.adx[i] / 35) * Math.sign(x.plus[i] - x.minus[i]) },
+  trend: { name: 'Trend follower', how: 'Goes with the trend: the short average, the long average and the price all agree.', pull: (x, i) => votes(x, i).trend },
+};
+const BOT_KEYS = Object.keys(BOTS);
+const pulls = (x, i, coin, m = model[coin]) => {
+  const f = features(x, i);
+  const push = lean(x, i, m.weights, f) / m.limit;
+  return Object.fromEntries(BOT_KEYS.map(k => [k, BOTS[k].pull(x, i, f, push)]));
+};
+const side = v => (Math.abs(v) >= 1 ? Math.sign(v) : 0);
+/** The bot to follow: the best tested one of the leaders that has a trade, else the leader closest to one. */
+const leader = (p, coin, leads = model[coin].leads) => leads.find(k => side(p[k])) || leads.reduce((a, k) => (Math.abs(p[k]) > Math.abs(p[a]) ? k : a));
+
 const ema = (x, n) => {
   const out = new Float64Array(x.length);
   const k = 2 / (n + 1);
@@ -76,7 +99,7 @@ function indicators(candles) {
   return { bars: candles, c, rsi, atr, usual: ema(Array.from(atr), 60), plus, minus, adx, macd, signal, sma, sd, fast, base, e9: ema(c, 9), e14: ema(c, 14), e21: ema(c, 21) };
 }
 
-/** Everything the strategies look at, as numbers in units of Bitcoin's own usual move. */
+/** Everything the strategies look at, as numbers in units of the coin's own usual move. */
 function features(x, i) {
   const { c, bars } = x;
   const a = x.atr[i] || 1e-9;
@@ -104,7 +127,7 @@ function spread(f) {
   return out;
 }
 /** All strategies weighed together: above 0 leans up, below 0 leans down. The weights were learned from older prices. */
-const lean = (x, i, w = model.weights) => { const z = spread(features(x, i)); let s = 0; for (let j = 0; j < z.length; j++) s += z[j] * w[j]; return s; };
+const lean = (x, i, w, f = features(x, i)) => { const z = spread(f); let s = 0; for (let j = 0; j < z.length; j++) s += z[j] * w[j]; return s; };
 
 /** Each rule's guess at candle i: 1 up, -1 down, 0 pass. */
 function votes(x, i) {
@@ -128,13 +151,14 @@ function combine(v) {
   return Math.abs(sum) >= 2 ? Math.sign(sum) : 0;
 }
 
-/** The reading at the last of these candles, or null when there are too few. push: 1 or more starts an Up trade, -1 or less a Down trade. */
-function guess(candles) {
+/** What every bot says at the last of these candles and which one leads, or null when there are too few. */
+function guess(candles, coin) {
   if (candles.length < WARM_UP) return null;
   const x = indicators(candles.slice(-400));
   const i = x.c.length - 1;
-  const push = lean(x, i) / model.limit;
-  return { dir: Math.abs(push) >= 1 ? Math.sign(push) : 0, push: Math.round(push * 100) / 100, votes: votes(x, i), price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i] };
+  const p = pulls(x, i, coin);
+  const lead = leader(p, coin);
+  return { lead, dir: side(p[lead]), pulls: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, side(v) ? v : Math.trunc(v * 100) / 100])), votes: votes(x, i), price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i] };
 }
 
-module.exports = { RULES, KEYS, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, spread, lean, votes, combine, guess };
+module.exports = { RULES, KEYS, BOTS, BOT_KEYS, pulls, side, leader, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, spread, lean, votes, combine, guess };

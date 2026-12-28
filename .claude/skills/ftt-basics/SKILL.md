@@ -1,6 +1,6 @@
 ---
 name: ftt-basics
-description: Explains fixed time trades (FTT, also called binary options or up/down trades) and the arithmetic behind them. Use when judging or explaining an up/down guess on Bitcoin on the practice-only /FTT page.
+description: Explains fixed time trades (FTT, also called binary options or up/down trades) and the arithmetic behind them. Use when judging or explaining an up/down guess on Bitcoin or Ethereum on the practice-only /FTT page.
 ---
 
 # What a fixed time trade is
@@ -23,4 +23,4 @@ With payout p, a person must be right 1 / (1 + p) of the time to end level: 55.6
 
 # Limits of the page
 
-The page is practice only, on Bitcoin prices from Binance's public data. It has no money and no link to Binomo, Olymp Trade or any other such platform. RBI lists both as unauthorised. Never suggest opening an account there or staking money.
+The page is practice only, on Bitcoin and Ethereum prices from Binance's public data. It has no money and no link to Binomo, Olymp Trade or any other such platform. RBI lists both as unauthorised. Never suggest opening an account there or staking money.

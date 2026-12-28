@@ -1,14 +1,15 @@
 'use strict';
 
-/** Bitcoin's price from Binance's public market data: no account, no key, and nothing can be ordered with it. */
-const PAIR = 'BTCUSDT';
+/** A coin's price from Binance's public market data: no account, no key, and nothing can be ordered with it. */
+const COINS = { BTC: 'Bitcoin', ETH: 'Ethereum' };
 const URL = 'https://data-api.binance.vision/api/v3/klines';
 const KEEP = 400; // 1-minute candles
 const WATCH_MS = 60000; // the price is read all the time while somebody looked at the page this recently
 const EVERY_MS = 1900;
 
 class Feed {
-  constructor({ now = Date.now, get } = {}) {
+  constructor({ coin, now = Date.now, get }) {
+    this.pair = `${coin}USDT`;
     this.now = now;
     this.get = get || (async url => {
       const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
@@ -38,7 +39,7 @@ class Feed {
     const last = this.candles.at(-1);
     const asked = this.now();
     const missing = last ? Math.ceil(asked / 60000 - last.t / 60) + 2 : KEEP;
-    const rows = await this.get(`${URL}?symbol=${PAIR}&interval=1m&limit=${Math.max(3, Math.min(KEEP, missing))}`);
+    const rows = await this.get(`${URL}?symbol=${this.pair}&interval=1m&limit=${Math.max(3, Math.min(KEEP, missing))}`);
     const byTime = new Map(this.candles.map(c => [c.t, c]));
     for (const [t, o, h, l, c] of rows) byTime.set(t / 1000, { t: t / 1000, o: +o, h: +h, l: +l, c: +c });
     let out = [...byTime.values()].sort((a, b) => a.t - b.t);
@@ -64,4 +65,4 @@ class Feed {
   }
 }
 
-module.exports = { Feed, PAIR };
+module.exports = { Feed, COINS };

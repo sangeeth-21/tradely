@@ -1,20 +1,20 @@
 'use strict';
 
 /**
- * The /FTT page: 5-minute up or down predictions for Bitcoin, one trade at a time, with a time to buy, a time the trade ends and a log of
- * how every one turned out. Practice only: it has its own prices, places no order and knows no trading platform.
+ * The /FTT page: 5-minute up or down predictions for Bitcoin and Ethereum. Several bots read each coin and trade on their own; the best
+ * tested one that has a trade gives the coin's signal, one at a time, with a time to buy, a time it ends and a log of how it turned out. Practice only: it has its own prices, places no order and knows no trading platform.
  */
 const fs = require('node:fs');
 const path = require('node:path');
-const { Feed } = require('./feed');
-const { RULES, KEYS, PAYOUT, BREAK_EVEN, guess } = require('./rules');
+const { Feed, COINS } = require('./feed');
+const { RULES, KEYS, BOTS, BOT_KEYS, PAYOUT, BREAK_EVEN, side, guess } = require('./rules');
 const { dayStr } = require('../radar/sessions');
 const { parse } = require('../skills');
 
 const RESULTS = require('./results.json');
 const SKILLS = ['ftt-basics', 'ftt-rules', 'ftt-crypto-timing', 'ftt-honest-guess'];
 const SKILL_DIR = path.join(__dirname, '..', '..', '.claude', 'skills');
-const MINE = `source = 'signal' AND symbol = 'BTC' AND minutes = 5`; // older rows of other coins and lengths stay in the table, unused
+const MINE = `source = ? AND symbol = ? AND minutes = 5`; // source: 'signal' for the coin's signal, 'bot:<key>' for a bot's own trades. Rows of other lengths are old and unused
 const MINUTES = 5;
 const LENGTH = MINUTES * 60000;
 const CANDLES = 90; // on the chart
@@ -30,19 +30,22 @@ const SCHEMA = {
 };
 
 class Ftt {
-  constructor(service, { ask, feed } = {}) {
+  constructor(service, { ask, get } = {}) {
     this.service = service;
     this.ask = ask || (q => service.agent.ask(q));
-    this.feed = feed || new Feed({ now: () => this.now() });
+    this.feeds = Object.fromEntries(Object.keys(COINS).map(coin => [coin, new Feed({ coin, now: () => this.now(), get })]));
     this.db = service.store.db;
     this.db.exec(`CREATE TABLE IF NOT EXISTS ftt_guesses (
       id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL, symbol TEXT NOT NULL, minutes INTEGER NOT NULL, dir INTEGER NOT NULL,
       entry REAL NOT NULL, due INTEGER NOT NULL, exit REAL, result TEXT, votes TEXT, confidence INTEGER, reason TEXT, against TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_ftt_open ON ftt_guesses(result, due);
+    CREATE INDEX IF NOT EXISTS idx_ftt_mine ON ftt_guesses(source, symbol, id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ftt_signal ON ftt_guesses(symbol, minutes, due) WHERE source = 'signal';`);
     this.asking = false;
-    this.done = 0; // the minute already looked at
+    this.done = {}; // the minute already looked at, for each coin
+    this.rev = Date.now(); // goes up with every change of the log
+    this.sums = new Map(); // the bots' totals at that rev
   }
 
   now() {
@@ -73,14 +76,16 @@ class Ftt {
   }
 
   async tick() {
-    await this.feed.tick(this.all(`SELECT 1 FROM ftt_guesses WHERE result IS NULL AND symbol = 'BTC' LIMIT 1`).length > 0);
-    this.settle();
-    await this.predict();
+    await Promise.all(Object.keys(COINS).map(async coin => {
+      await this.feeds[coin].tick(Boolean(this.running(coin)));
+      this.settle(coin);
+      this.predict(coin);
+    }));
   }
 
   /** The newest price if it is really from now, else null. */
-  price() {
-    const { price: p } = this.feed;
+  price(coin) {
+    const { price: p } = this.feeds[coin];
     return p && this.now() - p.at < FRESH_MS ? p.ltp : null;
   }
 
@@ -89,40 +94,52 @@ class Ftt {
   add(row) {
     const keys = Object.keys(row);
     this.db.prepare(`INSERT OR IGNORE INTO ftt_guesses (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).run(...Object.values(row));
+    this.rev++;
   }
 
-  running() {
-    return this.all(`SELECT id, at, due, dir, entry, confidence FROM ftt_guesses WHERE ${MINE} AND due > ? ORDER BY id DESC LIMIT 1`, this.now())[0] || null;
+  /** The trade that is on now: the coin's signal, or one bot's own. */
+  running(coin, source = 'signal') {
+    const g = this.all(`SELECT id, at, due, dir, entry, confidence, reason AS bot FROM ftt_guesses WHERE ${MINE} ORDER BY id DESC LIMIT 1`, source, coin)[0];
+    return g && g.due > this.now() ? g : null;
   }
 
-  /** At each new minute: a trade where the signal fires and none is running, logged at the live price a person would get. */
-  async predict() {
+  /** At each new minute: a trade for every bot that has one and is free, and the coin's signal from the leading bot, at the live price a person would get. */
+  predict(coin) {
+    const feed = this.feeds[coin];
     const bar = Math.floor(this.now() / 60000) * 60000;
-    if (this.done === bar || !this.feed.current()) return;
-    this.done = bar;
-    if (this.now() - bar > ENTER_MS || this.running()) return; // too late for anybody to follow, or one is running
-    const g = guess(this.feed.finished());
-    if (g?.dir) this.add({ at: bar, source: 'signal', symbol: 'BTC', minutes: MINUTES, dir: g.dir, entry: this.price() ?? g.price, due: bar + LENGTH, confidence: RESULTS.signal.right });
+    if (this.done[coin] === bar || !feed.current()) return;
+    this.done[coin] = bar;
+    if (this.now() - bar > ENTER_MS) return; // too late for anybody to follow
+    const g = guess(feed.finished(), coin);
+    if (!g) return;
+    const test = RESULTS.coins[coin];
+    const buy = (source, bot, dir, confidence) => {
+      if (dir && !this.running(coin, source)) this.add({ at: bar, source, symbol: coin, minutes: MINUTES, dir, entry: this.price(coin) ?? g.price, due: bar + LENGTH, confidence, reason: bot });
+    };
+    buy('signal', g.lead, g.dir, test.team.right);
+    for (const k of BOT_KEYS) buy(`bot:${k}`, k, side(g.pulls[k]), test.bots[k].right);
   }
 
   /** Every trade ends on a full minute, so the candle that closed there gives the exit price, also after an outage. */
-  settle() {
-    for (const g of this.all(`SELECT * FROM ftt_guesses WHERE result IS NULL AND symbol = 'BTC' AND due <= ?`, Math.min(this.now(), this.feed.sureAt))) {
-      const exit = this.feed.finished().find(c => (c.t + 60) * 1000 === g.due)?.c ?? null;
+  settle(coin) {
+    const feed = this.feeds[coin];
+    for (const g of this.all(`SELECT * FROM ftt_guesses WHERE result IS NULL AND due <= ? AND symbol = ?`, Math.min(this.now(), feed.sureAt), coin)) {
+      const exit = feed.finished().find(c => (c.t + 60) * 1000 === g.due)?.c ?? null;
       const move = exit === null ? 0 : Math.sign(exit - g.entry);
       const result = exit === null ? 'VOID' : !g.dir ? 'PASS' : !move ? 'TIE' : move === g.dir ? 'WIN' : 'LOSS';
       this.db.prepare('UPDATE ftt_guesses SET exit = ?, result = ? WHERE id = ?').run(exit, result, g.id);
+      this.rev++;
     }
   }
 
   /** One question to Claude. Its answer is saved and scored too, but it is not one of the bot's trades. */
-  async consult() {
-    if (!this.price()) throw bad('No fresh price from Binance right now. Try again in a moment.');
+  async consult(coin) {
+    if (!this.price(coin)) throw bad('No fresh price from Binance right now. Try again in a moment.');
     if (this.asking) throw bad('Claude is still answering the last question.', 409);
     const midnight = Date.parse(`${dayStr(this.now() / 1000)}T00:00:00+05:30`);
     if (this.all(`SELECT COUNT(*) AS n FROM ftt_guesses WHERE source = 'claude' AND at >= ?`, midnight)[0].n >= MAX_CLAUDE) throw bad(`Claude's ${MAX_CLAUDE} answers for today are used up. The AI Trader has its own share.`, 429);
-    const candles = this.feed.finished();
-    const g = guess(candles);
+    const candles = this.feeds[coin].finished();
+    const g = guess(candles, coin);
     if (!g) throw bad('Not enough candles yet. Try again in a moment.');
     this.asking = true;
     try {
@@ -130,19 +147,21 @@ class Ftt {
         model: this.service.agent.settings.model, schema: SCHEMA,
         system: `You judge one practice-only up/down guess on a crypto price. No money is involved. Follow these instructions.\n\n${this.skills().map(s => `<skill name="${s.name}">\n${s.text}\n</skill>`).join('\n\n')}\n\nKeep "reason" and "against" to one plain sentence each, without jargon.`,
         input: {
-          coin: 'Bitcoin', minutes: MINUTES, payout: PAYOUT, break_even_percent: BREAK_EVEN, price_now: this.price(), india_time: new Date(this.now() + 19800000).toISOString().slice(11, 16),
-          signal: ['down', 'none', 'up'][g.dir + 1], rsi: g.rsi, all_strategies_combined: `${Math.round(Math.abs(g.push) * 100)}% of the way to a${g.push > 0 ? 'n Up' : ' Down'} trade`, rule_votes: Object.fromEntries(KEYS.map(k => [RULES[k].name, ['down', 'pass', 'up'][g.votes[k] + 1]])), adx: g.adx, usual_candle_range: Math.round(g.atr * 100) / 100,
+          coin: COINS[coin], minutes: MINUTES, payout: PAYOUT, break_even_percent: BREAK_EVEN, price_now: this.price(coin), india_time: new Date(this.now() + 19800000).toISOString().slice(11, 16),
+          signal: ['down', 'none', 'up'][g.dir + 1], rsi: g.rsi,
+          bots: BOT_KEYS.map(k => ({ bot: BOTS[k].name, says: `${Math.min(100, Math.round(Math.abs(g.pulls[k]) * 100))}% of the way to ${g.pulls[k] > 0 ? 'an Up' : 'a Down'} trade`, right_in_past_test_percent: RESULTS.coins[coin].bots[k].right, may_lead: RESULTS.coins[coin].bots[k].leads })),
+          rule_votes: Object.fromEntries(KEYS.map(k => [RULES[k].name, ['down', 'pass', 'up'][g.votes[k] + 1]])), adx: g.adx, usual_candle_range: Math.round(g.atr * 100) / 100,
           last_1_minute_candles_oldest_first: candles.slice(-30).map(c => [new Date((c.t + 19800) * 1000).toISOString().slice(11, 16), c.o, c.h, c.l, c.c]),
         },
       });
-      const entry = this.price();
+      const entry = this.price(coin);
       if (!entry) throw bad('The price stopped updating while Claude was answering. Try again.');
       const at = this.now();
-      this.add({ at, source: 'claude', symbol: 'BTC', minutes: MINUTES, dir: { UP: 1, DOWN: -1, NONE: 0 }[output.call] ?? 0, entry, due: Math.ceil((at + LENGTH) / 60000) * 60000, confidence: Math.max(50, Math.min(57, Math.round(output.confidence) || 50)), reason: String(output.reason).slice(0, 400), against: String(output.against).slice(0, 400) });
+      this.add({ at, source: 'claude', symbol: coin, minutes: MINUTES, dir: { UP: 1, DOWN: -1, NONE: 0 }[output.call] ?? 0, entry, due: Math.ceil((at + LENGTH) / 60000) * 60000, confidence: Math.max(50, Math.min(58, Math.round(output.confidence) || 50)), reason: String(output.reason).slice(0, 400), against: String(output.against).slice(0, 400) });
     } finally {
       this.asking = false;
     }
-    return this.view();
+    return this.view(coin);
   }
 
   skills() {
@@ -158,29 +177,47 @@ class Ftt {
 
   // ------------------------------------------------------------------ what the page reads
 
-  /** Every second: the price, its candles, the running trade and what would start the next one. */
-  view() {
-    this.feed.seen = this.now();
-    const price = this.price();
-    const forming = this.feed.candles.at(-1)?.t * 1000 === Math.floor(this.now() / 60000) * 60000;
-    const g = price && forming ? guess(this.feed.candles) : null; // what the bot would do if this minute ended now
+  /** Every second: one coin's price, candles, signal and bots, and in short how the other coin stands. */
+  view(coin) {
+    const now = this.now();
+    const coins = Object.keys(COINS).map(c => {
+      const feed = this.feeds[c];
+      feed.seen = now;
+      const price = this.price(c);
+      const forming = feed.candles.at(-1)?.t * 1000 === Math.floor(now / 60000) * 60000;
+      const g = price && forming ? guess(feed.candles, c) : null; // what the bots would do if this minute ended now
+      return { coin: c, name: COINS[c], price, error: feed.error || null, rate: RESULTS.coins[c].team.right, lead: g?.lead || null, pulls: g?.pulls || null, call: this.running(c) };
+    });
     return {
-      now: this.now(), enter_ms: ENTER_MS, length_ms: LENGTH, rate: RESULTS.signal.right, error: this.feed.error || null, last: this.all(`SELECT COUNT(*) AS n, COUNT(result) AS done FROM ftt_guesses WHERE ${MINE}`)[0],
-      price, push: g?.push ?? null, votes: g?.votes || null, call: this.running(), candles: this.feed.candles.slice(-CANDLES).map(c => [c.t, c.o, c.h, c.l, c.c]), asking: this.asking,
-      claude: this.all(`SELECT at, due, dir, confidence, reason, result FROM ftt_guesses WHERE source = 'claude' AND symbol = 'BTC' AND at > ? ORDER BY id DESC LIMIT 1`, this.now() - 1800000)[0] || null,
+      now, enter_ms: ENTER_MS, length_ms: LENGTH, rev: this.rev, coin, coins, asking: this.asking,
+      bots: BOT_KEYS.map(k => ({ key: k, name: BOTS[k].name, leads: RESULTS.coins[coin].bots[k].leads, call: this.running(coin, `bot:${k}`) })),
+      candles: this.feeds[coin].candles.slice(-CANDLES).map(c => [c.t, c.o, c.h, c.l, c.c]),
+      claude: this.all(`SELECT at, due, dir, confidence, reason, result FROM ftt_guesses WHERE source = 'claude' AND symbol = ? AND at > ? ORDER BY id DESC LIMIT 1`, coin, now - 1800000)[0] || null,
     };
   }
 
-  /** Every trade, newest first, and how they did. */
-  log(before) {
+  /** How one coin's signals, or one bot's trades, did today and in all. */
+  sum(coin, source) {
     const midnight = Date.parse(`${dayStr(this.now() / 1000)}T00:00:00+05:30`);
-    const sum = (where, ...args) => {
-      const [r] = this.all(`SELECT SUM(result = 'WIN') AS won, SUM(result = 'LOSS') AS lost FROM ftt_guesses WHERE ${MINE} AND ${where}`, ...args);
-      const [won, lost] = [r.won || 0, r.lost || 0];
-      return { won, lost, right: won + lost ? Math.round((1000 * won) / (won + lost)) / 10 : null };
+    const key = `${coin} ${source} ${midnight}`;
+    const kept = this.sums.get(key);
+    if (kept?.rev === this.rev) return kept;
+    const [r] = this.all(`SELECT SUM(result = 'WIN') AS won, SUM(result = 'LOSS') AS lost, SUM(result = 'WIN' AND due >= ?1) AS won_today, SUM(result = 'LOSS' AND due >= ?1) AS lost_today FROM ftt_guesses WHERE source = ?2 AND symbol = ?3 AND minutes = 5`, midnight, source, coin);
+    const rate = (won, lost) => ({ won: won || 0, lost: lost || 0, right: won || lost ? Math.round((1000 * won) / (won + lost)) / 10 : null });
+    if (this.sums.size > 100) this.sums.clear();
+    this.sums.set(key, { rev: this.rev, today: rate(r.won_today, r.lost_today), all: rate(r.won, r.lost) });
+    return this.sums.get(key);
+  }
+
+  /** A coin's signals, or the trades of one of its bots, newest first, and how all of them did. */
+  log(coin, bot, before) {
+    const source = BOT_KEYS.includes(bot) ? `bot:${bot}` : 'signal';
+    const list = this.all(`SELECT id, at, due, dir, confidence, entry, exit, result, reason AS bot FROM ftt_guesses WHERE ${MINE} AND id < ? ORDER BY id DESC LIMIT ?`, source, coin, Number.isInteger(before) && before > 0 ? before : Number.MAX_SAFE_INTEGER, PAGE + 1);
+    const { coins, ...test } = RESULTS;
+    return {
+      ...this.sum(coin, 'signal'), more: list.length > PAGE, list: list.slice(0, PAGE), test: { ...test, team: coins[coin].team },
+      bots: BOT_KEYS.map(k => ({ key: k, name: BOTS[k].name, how: BOTS[k].how, test: coins[coin].bots[k], today: this.sum(coin, `bot:${k}`).today, all: this.sum(coin, `bot:${k}`).all })),
     };
-    const list = this.all(`SELECT id, at, due, dir, confidence, entry, exit, result FROM ftt_guesses WHERE ${MINE} AND id < ? ORDER BY id DESC LIMIT ?`, Number.isInteger(before) && before > 0 ? before : Number.MAX_SAFE_INTEGER, PAGE + 1);
-    return { today: sum('due >= ?', midnight), all: sum('1'), more: list.length > PAGE, list: list.slice(0, PAGE), test: { ...RESULTS, rules: RULES } };
   }
 }
 
@@ -194,9 +231,10 @@ function mountFtt(app, ftt) {
       next(err);
     }
   };
-  app.get('/api/ftt/now', wrap(() => ftt.view()));
-  app.get('/api/ftt/log', wrap(req => ftt.log(Number(req.query.before))));
-  app.post('/api/ftt/claude', wrap(req => ftt.consult()));
+  const coin = v => (v === 'ETH' ? 'ETH' : 'BTC');
+  app.get('/api/ftt/now', wrap(req => ftt.view(coin(req.query.coin))));
+  app.get('/api/ftt/log', wrap(req => ftt.log(coin(req.query.coin), String(req.query.bot || ''), Number(req.query.before))));
+  app.post('/api/ftt/claude', wrap(req => ftt.consult(coin(req.body?.coin))));
 }
 
 module.exports = { Ftt, mountFtt, SKILLS };

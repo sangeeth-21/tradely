@@ -78,7 +78,7 @@ function netPnl(dir, qty, entry, exit, day) {
   return { net: r2(sell - buy - cost), cost: r2(cost + (entry + exit) * slip * qty) };
 }
 
-/** The account: one position at a time, the daily and weekly limits, strongest setup first. */
+/** The account: up to max_open stocks at once, each with its share of the wallet, the daily and weekly limits, strongest setup first. */
 function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } = {}) {
   const list = [...setups].sort((a, b) => a.t - b.t || b.score - a.score || a.symbol.localeCompare(b.symbol));
   let equity = start;
@@ -88,14 +88,26 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } =
   let week = null;
   let d;
   let w;
-  let busyUntil = 0;
+  let open = []; // held now, with the result each will have
   let traded; // one trade a day in a stock
   const trades = [];
+  const settle = before => {
+    for (const x of open.filter(o => o.until < before).sort((a, b) => a.until - b.until)) {
+      equity = r2(equity + x.trade.net);
+      d.pnl += x.trade.net;
+      w.pnl += x.trade.net;
+      d.losses = x.trade.net < 0 ? d.losses + 1 : 0;
+      peak = Math.max(peak, equity);
+      drawdown = Math.max(drawdown, ((peak - equity) / peak) * 100);
+      trades.push(x.trade);
+    }
+    open = open.filter(o => o.until >= before);
+  };
   for (const [i, s] of list.entries()) {
+    settle(s.day === day ? s.t : Infinity);
     if (s.day !== day) {
       day = s.day;
       d = { n: 0, losses: 0, pnl: 0, start: equity };
-      busyUntil = 0;
       traded = new Set();
     }
     const wk = Math.floor((Date.parse(s.day) / 86400000 + 3) / 7);
@@ -103,27 +115,22 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } =
       week = wk;
       w = { pnl: 0, start: equity };
     }
-    if (traded.has(s.symbol) || s.t <= busyUntil || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
+    if (traded.has(s.symbol) || open.length >= cfg.max_open || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
     const reverse = flip && (Math.imul(i + 1, 2654435761) >>> 31) === 1;
     const t = reverse ? { dir: -s.dir, stop: 2 * s.entry - s.stop, target: 2 * s.entry - s.target, exit: s.flipped } : s;
     const x = { kind: 'stock', dir: t.dir, entry: s.entry, stop: t.stop, target: t.target, lot: 1 };
-    const { qty } = size(x, { equity, cash: equity, cfg, day });
+    const { qty } = size(x, { equity, cash: equity - open.reduce((a, o) => a + o.trade.value, 0), cfg, day });
     if (!qty) continue;
     const o = outcome('stock', t.dir, qty, s.entry, t.stop, t.target, day);
     if (o.gain / o.loss < cfg.min_rr || o.loss - Math.abs(s.entry - t.stop) * qty > cfg.max_cost_share * o.loss) continue;
-    if (-d.pnl + o.loss > (d.start * cfg.daily_loss_pct) / 100 || -w.pnl + o.loss > (w.start * cfg.weekly_loss_pct) / 100) continue;
+    const atRisk = o.loss + open.reduce((a, q) => a + q.loss, 0); // if every stop is hit
+    if (-d.pnl + atRisk > (d.start * cfg.daily_loss_pct) / 100 || -w.pnl + atRisk > (w.start * cfg.weekly_loss_pct) / 100) continue;
     const { net, cost } = netPnl(t.dir, qty, s.entry, t.exit.price, day);
-    equity = r2(equity + net);
     traded.add(s.symbol);
     d.n++;
-    d.pnl += net;
-    w.pnl += net;
-    d.losses = net < 0 ? d.losses + 1 : 0;
-    busyUntil = t.exit.t;
-    peak = Math.max(peak, equity);
-    drawdown = Math.max(drawdown, ((peak - equity) / peak) * 100);
-    trades.push({ symbol: s.symbol, day, t: s.t, strategy: s.strategy, dir: t.dir, qty, net, cost, r: r2(net / o.loss), reason: t.exit.reason, value: qty * s.entry });
+    open.push({ until: t.exit.t, loss: o.loss, trade: { symbol: s.symbol, day, t: s.t, strategy: s.strategy, dir: t.dir, qty, net, cost, r: r2(net / o.loss), reason: t.exit.reason, value: qty * s.entry } });
   }
+  settle(Infinity);
   return { trades, equity, drawdown: r2(drawdown), ...summary(trades) };
 }
 

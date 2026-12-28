@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
 const { findSignals, findStrong, strongBuy, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { evaluate, walletFor, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
+const { evaluate, outcome, size, walletFor, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
 const { KiteConnect } = require('../zerodha/kite-connect');
 const { ZerodhaBroker, readQuote, result, toTick, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
@@ -81,7 +81,7 @@ class TradingAgent {
     this.closing = new Set();
     this.lastBar = 0;
     this.reviewAt = 0;
-    this.quoteFailures = 0;
+    this.tracks = new Map(); // trade id -> what the watcher remembers about it
     this.activity = 'Starting';
     this.chat = new AgentChat(this);
   }
@@ -128,7 +128,7 @@ class TradingAgent {
   /** After a restart open positions carry on at once, and an order without a known result is looked up at Zerodha. */
   reconcile() {
     const open = this.store.open();
-    if (open.length) this.store.event('RESTART', `Back with ${open.length} open position: ${open.map(t => t.label).join(', ')}`);
+    if (open.length) this.store.event('RESTART', `Back with ${open.length} open position${open.length === 1 ? '' : 's'}: ${open.map(t => t.label).join(', ')}`);
   }
 
   async refreshAccounts() {
@@ -144,7 +144,7 @@ class TradingAgent {
     this.funds = this.live() ? await this.radar.client.fetchFunds().then(f => f && { ...f, at: this.now() }).catch(() => this.funds || null) : null;
     if (!this.funds) return;
     if (!this.store.open().length && !this.pending().length) this.base = this.funds.net;
-    else this.base ??= this.funds.opening || this.funds.net;
+    else this.base ??= this.funds.opening ? r2(this.funds.opening + this.account().day0) : this.funds.net; // the opening balance does not know today's results
   }
 
   pending() {
@@ -209,10 +209,11 @@ class TradingAgent {
       if (t.net >= 0) break;
       losses++;
     }
-    const cash = r2(this.base || 0); // what the wallet holds without the open position's result
+    const cash = r2(this.base || 0); // what the wallet holds without the open positions' results
+    const worst = open.reduce((a, t) => a + Math.min(this.unrealised(t), -outcome(t.kind, t.dir, t.qty, t.entry, t.stop, t.target, t.day).loss), 0);
     return {
       equity: r2(cash + floating), cash: r2(cash - open.reduce((a, t) => a + t.entry * t.qty, 0)), realised, unrealised: floating,
-      dayPnl: r2(day0 + floating), weekPnl: r2(week0 + floating), dayStartEquity: r2(cash - day0), weekStartEquity: r2(cash - week0),
+      day0, dayWorst: r2(day0 + worst), weekWorst: r2(week0 + worst), dayPnl: r2(day0 + floating), weekPnl: r2(week0 + floating), dayStartEquity: r2(cash - day0), weekStartEquity: r2(cash - week0),
       tradesToday: today.length, lossesInRow: losses, open, closed, today,
     };
   }
@@ -240,11 +241,23 @@ class TradingAgent {
     return readQuote(raw, this.now());
   }
 
+  track(id) {
+    if (!this.tracks.has(id)) this.tracks.set(id, { quoteFailures: 0 });
+    return this.tracks.get(id);
+  }
+
   async watch() {
-    if (this.sending || !this.live() || (!this.store.open().length && !this.pending().length)) return;
+    if (!this.live() || (!this.store.open().length && !this.pending().length)) return;
     const book = await this.broker.book().catch(() => null);
-    if (book) for (const row of this.pending()) await this.settleEntry(row, book);
-    for (const t of this.store.open()) await this.follow(t, book);
+    if (book && !this.sending) for (const row of this.pending()) await this.settleEntry(row, book); // while sending, order() does this itself
+    const open = this.store.open();
+    if (open.length) {
+      // one request each for all of them, so ten stocks are looked at as often as one
+      const quotes = this.clock().open ? await this.radar.client.fetchQuotesByKeys(open.map(t => t.key)).catch(() => ({})) : {};
+      let held;
+      const positions = () => (held ??= this.broker.positions().catch(() => null));
+      for (const t of open) await this.follow(t, book, quotes[t.key], positions).catch(err => this.fault(err)); // trouble with one stock never leaves the others unwatched
+    }
     this.changed();
   }
 
@@ -268,7 +281,8 @@ class TradingAgent {
   }
 
   /** One look at an open position: what Zerodha says about its orders, then the price. */
-  async follow(t, book) {
+  async follow(t, book, raw, positions) {
+    const k = this.track(t.id);
     const { day, minute, open: marketOpen } = this.clock();
     const late = t.day < day || minute >= 930; // the app was off at 15:15; Zerodha closes intraday positions itself
     if (!marketOpen && !late) return;
@@ -286,31 +300,31 @@ class TradingAgent {
         [row, gone] = [null, true];
       }
     }
-    if (late || gone || this.now() - (this.heldAt || 0) >= HELD_MS) {
-      const held = await this.broker.positions().catch(() => null);
+    if (late || gone || this.now() - (k.heldAt || 0) >= HELD_MS) {
+      const held = await positions();
       if (held) {
-        this.heldAt = this.now();
+        k.heldAt = this.now();
         const mine = Math.max(0, (held.get(t.symbol) || 0) * t.dir);
         if (mine < this.left(t)) return void (await this.closedOutside(t, late, mine));
       }
       if (late || (gone && !held)) return; // never sell what we cannot see
     }
     if (!marketOpen) return;
-    const q = await this.quote(t.key).catch(() => null);
+    const q = raw ? readQuote(raw, this.now()) : null;
     if (!q) {
-      if (++this.quoteFailures === 6) this.store.event('FEED', `No price for ${t.label}. Its stop order at Zerodha still protects it; the profit margin cannot be checked until prices return.`);
+      if (++k.quoteFailures === 6) this.store.event('FEED', `No price for ${t.label}. Its stop order at Zerodha still protects it; the profit margin cannot be checked until prices return.`);
       return;
     }
-    this.quoteFailures = 0;
+    k.quoteFailures = 0;
     this.store.update('agent_trades', t.id, { last: q.last, last_at: this.now() });
     if (!book) return; // without the order book we could sell twice
     const s = t.dir;
     const near = s > 0 ? q.bid : q.ask;
     const past = s * (q.last - t.stop) <= 0;
-    this.pastStopAt = past ? this.pastStopAt || this.now() : 0;
-    const reason = past && (!row || this.now() - this.pastStopAt >= 10000) ? 'STOP' : near > 0 && s * (near - t.target) >= 0 ? 'TARGET' : minute >= FLAT_BY ? 'EOD' : null;
+    k.pastStopAt = past ? k.pastStopAt || this.now() : 0;
+    const reason = past && (!row || this.now() - k.pastStopAt >= 10000) ? 'STOP' : near > 0 && s * (near - t.target) >= 0 ? 'TARGET' : minute >= FLAT_BY ? 'EOD' : null;
     if (reason) await this.exit(t.id, reason);
-    else if (!row && this.now() - (this.stopTriedAt || 0) >= 30000) await this.sendExit(t, 'STOP', t.stop);
+    else if (!row && this.now() - (k.stopTriedAt || 0) >= 30000) await this.sendExit(t, 'STOP', t.stop);
   }
 
   /** Asks Zerodha to close the position now. The result arrives with a later look at the order book. */
@@ -319,8 +333,9 @@ class TradingAgent {
     if (!t || t.status !== 'OPEN') return false;
     const row = this.exitOrder(t);
     if (!row) {
-      if (this.now() - (this.exitTriedAt || 0) < 5000) return false;
-      this.exitTriedAt = this.now();
+      const k = this.track(id);
+      if (this.now() - (k.exitTriedAt || 0) < 5000) return false;
+      k.exitTriedAt = this.now();
       return this.sendExit(t, reason, null, note);
     }
     if (!row.broker_id) return false; // its answer got lost: the order book tells first
@@ -341,13 +356,13 @@ class TradingAgent {
   async sendExit(t, purpose, trigger = null, note = null) {
     const side = t.dir > 0 ? 'SELL' : 'BUY';
     const qty = this.left(t);
-    if (trigger) this.stopTriedAt = this.now();
+    if (trigger) this.track(t.id).stopTriedAt = this.now();
     const row = this.store.insert('agent_orders', { at: this.now(), risk_id: t.risk_id, trade_id: t.id, purpose, key: t.key, side, qty, limit_price: trigger, status: WAITING, note });
     const tag = this.tag(row);
     try {
       this.store.update('agent_orders', row, { broker_id: await this.broker.place({ symbol: t.symbol, side, qty, type: trigger ? 'SL-M' : 'MARKET', trigger, tag }) });
       if (!trigger) this.closing.add(row);
-      this.troubled = false;
+      this.track(t.id).troubled = false;
       return true;
     } catch (err) {
       if (err.refused) this.store.update('agent_orders', row, { status: 'CANCELLED', note: err.message.slice(0, 200) });
@@ -364,8 +379,9 @@ class TradingAgent {
 
   /** Zerodha did not take a stop or exit order. The user has to know at once; we keep trying. */
   trouble(t, err) {
-    if (this.troubled) return;
-    this.troubled = true;
+    const k = this.track(t.id);
+    if (k.troubled) return;
+    k.troubled = true;
     this.approvalUrl = err.approvalUrl || null;
     const text = `Zerodha did not take the ${t.dir > 0 ? 'sell' : 'buy-back'} order for ${t.label}: ${err.message}. Trying again. Open Kite and close it yourself if this goes on.`;
     this.store.event('ERROR', text);
@@ -380,8 +396,7 @@ class TradingAgent {
     const r = result(t, price, t.day);
     this.store.update('agent_trades', t.id, { status: 'CLOSED', exit: price, closed_at: this.now(), exit_reason: reason, last: price, ...r });
     this.base = r2((this.base || 0) + r.net);
-    this.pastStopAt = this.stopTriedAt = 0;
-    this.troubled = false;
+    this.tracks.delete(t.id);
     const words = { STOP: 'hit its stop', TARGET: 'hit its target', EOD: 'closed at 15:15', CLAUDE: 'closed early by Claude', MANUAL: 'closed by you', LATE: 'closed by Zerodha at the end of the day', OUTSIDE: 'closed in Kite, outside this app' };
     this.store.event('EXIT', `${t.label} ${words[reason]} at ${price}. Result after estimated charges ₹${r.net}.`, { trade: t.id });
     this.notify(t.symbol, `${t.id}out`, `${t.label} ${words[reason]}`, `Result after estimated charges ₹${r.net}`, Math.sign(r.net));
@@ -411,7 +426,7 @@ class TradingAgent {
     const other = book.filter(x => x.symbol === t.symbol && x.side === side && x.filled && !ours.has(x.id)).pop();
     const reason = late ? 'LATE' : 'OUTSIDE';
     this.store.insert('agent_orders', { at: this.now(), risk_id: t.risk_id, trade_id: t.id, purpose: reason, key: t.key, side, qty: gone, limit_price: null, status: 'FILLED', filled: gone, price: other?.price || t.last || t.entry, note: other ? 'Closed outside this app' : 'Price estimated: Zerodha’s order book no longer shows it' });
-    if (mine) this.stopTriedAt = 0; // the rest gets a new stop at the next look
+    if (mine) this.track(t.id).stopTriedAt = 0; // the rest gets a new stop at the next look
     else this.finish(t, reason);
   }
 
@@ -435,24 +450,24 @@ class TradingAgent {
   // ------------------------------------------------------------------ new trades
 
   async think() {
-    const s = this.riskState();
-    const say = text => {
+    let s = this.riskState();
+    const say = reason => {
+      const text = s.openPositions ? `Watching ${s.openPositions} stock${s.openPositions === 1 ? '' : 's'}. ${reason}` : reason;
       if (this.activity === text) return;
       this.activity = text;
       this.changed();
     };
-    if (this.blocked && !s.openPositions) return say(this.blocked);
-    if (!s.enabled && !s.openPositions) return say('Switched off');
+    if (!s.openPositions && (this.blocked || !s.enabled)) return say(this.blocked || 'Switched off');
     if (!s.live) return say('Waiting for a Zerodha login');
     if (!s.marketOpen) {
       say('Waiting for the market to open');
       return this.report(s);
     }
-    if (s.openPositions) {
-      say('Watching the open position');
-      if (this.now() - Math.max(this.reviewAt, s.open[0].opened_at) >= REVIEW_MS) await this.review(s);
-      return undefined;
+    if (s.openPositions && this.now() - Math.max(this.reviewAt, Math.min(...s.open.map(t => t.opened_at))) >= REVIEW_MS) {
+      await this.review(s);
+      s = this.riskState(); // Claude took seconds, and may have sold something
     }
+    if (!s.enabled) return say(this.blocked || 'Switched off, so no new buys');
     if (this.pending().length) return say('Waiting for Zerodha to confirm an order');
     if (s.killed) return say('Emergency stop is on');
     if (!this.ordersAllowed) return say(this.kite.configured ? 'Waiting for the Zerodha developer login' : 'Waiting for you to allow orders at Zerodha');
@@ -460,6 +475,7 @@ class TradingAgent {
     if (s.minute > LAST_ENTRY) return say('No new trades after 14:45');
     if (s.tradesToday >= s.cfg.max_trades) return say(`Done for today: ${s.tradesToday} of ${s.cfg.max_trades} trades used`);
     if (s.lossesInRow >= s.cfg.max_losses) return say(`Stopped for today after ${s.lossesInRow} losses in a row`);
+    if (s.openPositions >= s.cfg.max_open) return say(`It holds ${s.openPositions} of ${s.cfg.max_open} stocks, so it buys again after a sale`);
     const bar = Math.floor(this.now() / 300000) * 300; // the candle now forming
     if (bar === this.lastBar || this.now() / 1000 < bar + CANDLE_WAIT) return undefined;
     this.lastBar = bar;
@@ -526,8 +542,11 @@ class TradingAgent {
     this.changed();
     if (!passed.length) return;
     if (strength) {
-      for (const { t } of passed.slice(0, 3)) { // the strongest first; the next one only when nothing was ordered or bought
-        if ((await this.enter(t)) || this.store.open().length || this.pending().length) return;
+      let failed = 0;
+      for (const { t } of passed) { // the strongest first, until the stocks, the money or a limit is used up
+        if (this.pending().length || failed === 3) return;
+        if (!evaluate(t, this.riskState(), null).approved) continue; // the buys before it changed what still fits
+        if (!(await this.enter(t))) failed++;
       }
       return;
     }
@@ -619,9 +638,11 @@ class TradingAgent {
     this.ordersAllowed = await this.broker.permitted();
     if (!this.ordersAllowed) return this.kite.configured ? 'the Zerodha developer login has ended' : 'you have not allowed this app’s orders at Zerodha';
     await this.broker.tick(t.symbol);
+    const mine = new Map(this.store.open().map(o => [o.symbol, this.left(o) * o.dir])); // before asking: a sale may happen meanwhile
     const [held, book] = [await this.broker.positions(), await this.broker.book()];
-    if ([...held.values()].some(Boolean)) return 'Zerodha already holds an intraday position that this app did not open';
-    if (book.some(o => !o.done && (o.product === 'MIS' || o.symbol === t.symbol))) return 'another order is still open at Zerodha';
+    for (const [symbol, n] of held) if (n && (Math.sign(n) !== Math.sign(mine.get(symbol) || 0) || Math.abs(n) > Math.abs(mine.get(symbol)))) return 'Zerodha already holds an intraday position that this app did not open';
+    const ours = new Set(this.store.all('SELECT broker_id, tag FROM agent_orders WHERE trade_id IS NOT NULL').flatMap(o => [o.broker_id, o.tag]).filter(Boolean));
+    if (book.some(o => !o.done && (o.symbol === t.symbol || (o.product === 'MIS' && !ours.has(o.id) && !ours.has(o.tag))))) return 'another order is still open at Zerodha';
     return null;
   }
 
@@ -693,8 +714,7 @@ class TradingAgent {
       stop, target, risk: risk ?? 0, day: getISTParts(new Date(row.at)).dateStr, opened_at: row.at, status: 'OPEN', last: o.price, last_at: this.now(), why: said.reason ?? null, confidence: said.confidence ?? null,
     });
     this.store.update('agent_orders', row.id, { status: o.filled < row.qty ? 'PARTIAL' : 'FILLED', filled: o.filled, price: o.price, trade_id: tradeId });
-    this.reviewAt = this.heldAt = this.now();
-    this.troubled = false;
+    this.track(tradeId).heldAt = this.now(); // Zerodha's position list can lag behind a fresh buy
     const word = t.dir > 0 ? 'Bought' : 'Sold short';
     this.store.event('ENTRY', `${word} ${o.filled} ${t.label} at ${o.price}${o.filled < row.qty ? ` (asked for ${row.qty})` : ''}. Stop ${stop}, target ${target}.`, { trade: tradeId });
     this.notify(t.symbol, `${tradeId}in`, `${word} ${t.label}`, `${o.filled} at ${o.price} · stop ${stop}, target ${target}`, t.dir);
@@ -753,7 +773,6 @@ class TradingAgent {
   /** What the trader would buy next, and for every strong stock why it does not buy it. Uses the strength the pages show. */
   nextBuys() {
     const s = this.riskState();
-    s.cash = s.equity; // the next buy comes after an open position is sold
     const { cfg } = s;
     const stocks = [...this.radar.results.values()].filter(r => r.kind === 'stock' && r.score > 0);
     const rising = stocks.filter(r => r.bias === 'bullish').sort((a, b) => b.score - a.score);
@@ -764,11 +783,12 @@ class TradingAgent {
       this.blocked, !this.blocked && !cfg.enabled && 'The AI Trader is switched off', cfg.killed && 'The emergency stop is on',
       !s.live && 'Zerodha is not logged in', s.live && !this.ordersAllowed && 'Zerodha does not take orders yet: the developer login is missing',
       !s.marketOpen ? 'The market is closed' : s.minute < FIRST_ENTRY ? 'Buying starts at 09:30' : s.minute > LAST_ENTRY && 'No new buys after 14:45',
-      s.openPositions > 0 && `It holds ${s.open.map(t => t.label).join(', ')} and keeps one stock at a time`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
+      s.openPositions >= cfg.max_open && `It holds ${s.openPositions} of ${cfg.max_open} stocks, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
       s.tradesToday >= cfg.max_trades && `Today’s ${cfg.max_trades} trades are used up`, s.lossesInRow >= cfg.max_losses && `It stops after ${cfg.max_losses} losses in a row`,
       -s.dayPnl >= dayLimit && s.dayPnl < 0 && 'The daily loss limit is reached', -s.weekPnl >= weekLimit && s.weekPnl < 0 && 'The weekly loss limit is reached',
     ].filter(Boolean);
     const rs = v => `₹${Math.round(v).toLocaleString('en-IN')}`;
+    const row0 = (r, price, qty, t, why) => ({ symbol: r.symbol, name: r.name, price, score: r.score, change_pct: r.change_pct, qty, cost: r2(qty * price), stop: t.stop, target: t.target, why });
     const row = r => {
       const price = this.radar.price(r.symbol)?.ltp || r.ltp;
       const t = withMargins(strongBuy(r, r, price, 0), cfg);
@@ -776,18 +796,22 @@ class TradingAgent {
       const failed = new Set(checks.filter(c => !c.ok).map(c => c.name));
       const why = [];
       if (r.score <= cfg.min_strength) why.push(`Strength ${r.score} is not over ${cfg.min_strength}`);
-      if (s.busySymbols.has(r.symbol)) why.push('Already traded today');
+      const have = s.open.some(o => o.symbol === r.symbol);
+      if (have) why.push('You hold it now');
+      else if (s.busySymbols.has(r.symbol)) why.push('Already traded today');
       if (failed.has('Orders accepted')) why.push('Two orders today bought nothing');
-      if (!qty) why.push(`Too expensive for your wallet: one share is ${rs(price)} and needs about ${rs(walletFor(t, cfg, s.day))}, you have ${rs(s.equity)}`);
+      if (have) return row0(r, price, qty, t, why);
+      if (!qty && size(t, { ...s, cash: s.equity }).qty) why.push(`Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
+      else if (!qty) why.push(`Too expensive for your wallet: one share is ${rs(price)} and needs about ${rs(walletFor(t, cfg, s.day))}, you have ${rs(s.equity)}`);
       else {
         if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
         if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');
         if ((failed.has('Daily loss limit') || failed.has('Weekly loss limit')) && !waiting.length) why.push('A loss here would pass your loss limit');
       }
-      return { symbol: r.symbol, name: r.name, price, score: r.score, change_pct: r.change_pct, qty, cost: r2(qty * price), stop: t.stop, target: t.target, why };
+      return row0(r, price, qty, t, why);
     };
     const list = [...over.slice(0, 25), ...rising.filter(r => r.score <= cfg.min_strength).slice(0, 5)].map(row);
-    return { rule: cfg.buy_rule, min: cfg.min_strength, wallet: s.equity, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
+    return { rule: cfg.buy_rule, min: cfg.min_strength, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: cfg.max_open, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
   }
 
   history() {
@@ -921,7 +945,7 @@ class TradingAgent {
     for (const [k, [lo, hi]] of Object.entries({ ...LIMITS, min_confidence: [0, 100] })) {
       if (!(k in body)) continue;
       const n = body[k] === '' || body[k] === null ? NaN : Number(body[k]);
-      const whole = ['max_trades', 'max_losses', 'min_confidence', 'min_strength'].includes(k);
+      const whole = ['max_trades', 'max_open', 'max_losses', 'min_confidence', 'min_strength'].includes(k);
       if (!Number.isFinite(n) || n < lo || n > hi || (whole && !Number.isInteger(n))) throw bad(`${k.replace(/_/g, ' ')} must be ${whole ? 'a whole number ' : ''}between ${lo} and ${hi}`);
       next[k] = n;
     }

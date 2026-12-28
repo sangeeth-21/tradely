@@ -66,8 +66,8 @@
       const on = s.enabled && !s.blocked && !s.killed;
       const hold = s.open[0];
       el.querySelector('.hero').classList.toggle('off', !on);
-      $('hTitle').textContent = s.blocked ? 'Runs on the server only' : s.killed ? 'Emergency stop is on' : !s.enabled ? 'AI Trader is off' : !a.zerodha.connected ? 'Waiting for Zerodha' : hold ? `Holding ${hold.label}` : m.open ? 'AI Trader is working' : 'AI Trader is ready';
-      $('hSub').innerHTML = `${m.open ? 'until the market closes' : 'until the market opens'}<br><span>${hold ? `${pl(hold.pnl)} so far` : esc(s.blocked ? s.blocked : !s.enabled ? 'Press the button to let Claude trade with real money' : on && a.zerodha.connected && a.zerodha.orders_allowed && !m.open ? 'Starts by itself at 09:30, no approval needed' : s.activity)}</span>`;
+      $('hTitle').textContent = s.blocked ? 'Runs on the server only' : s.killed ? 'Emergency stop is on' : !s.enabled ? 'AI Trader is off' : !a.zerodha.connected ? 'Waiting for Zerodha' : hold ? `Holding ${s.open.length > 1 ? `${s.open.length} stocks` : hold.label}` : m.open ? 'AI Trader is working' : 'AI Trader is ready';
+      $('hSub').innerHTML = `${m.open ? 'until the market closes' : 'until the market opens'}<br><span>${hold ? `${pl(Math.round(s.open.reduce((x, t) => x + t.pnl, 0) * 100) / 100)} so far` : esc(s.blocked ? s.blocked : !s.enabled ? 'Press the button to let Claude trade with real money' : on && a.zerodha.connected && a.zerodha.orders_allowed && !m.open ? 'Starts by itself at 09:30, no approval needed' : s.activity)}</span>`;
       const btn = $('hPower');
       btn.disabled = Boolean(s.blocked);
       btn.setAttribute('aria-label', s.enabled ? 'Turn the AI Trader off' : 'Turn the AI Trader on');

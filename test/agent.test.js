@@ -29,20 +29,22 @@ const setup = (more = {}) => ({
 
 /** A stand-in for Zerodha's order desk. No test ever reaches the real one. `lose` drops the answer to the next request. */
 function exchange(x) {
-  const z = { orders: [], held: 0, permitted: true, sent: [], lose: null, refuse: null };
+  const z = { orders: [], held: 0, by: {}, permitted: true, sent: [], lose: null, refuse: null };
   const depth = () => x.quote?.qty ?? 5000;
-  const [bid, ask] = [() => x.price * 0.9998, () => x.price * 1.0002];
+  const price = o => x.prices?.[o.tradingsymbol] ?? x.price; // x.prices: a test with several stocks
+  const [bid, ask] = [o => price(o) * 0.9998, o => price(o) * 1.0002];
   const fill = (o, qty) => {
     const sign = o.transaction_type === 'BUY' ? 1 : -1;
-    const was = z.held;
-    o.average_price = Math.round((sign > 0 ? ask() : bid()) * 100) / 100;
+    const was = x.prices ? z.by[o.tradingsymbol] || 0 : z.held;
+    z.by[o.tradingsymbol] = was + sign * qty;
+    o.average_price = Math.round((sign > 0 ? ask(o) : bid(o)) * 100) / 100;
     o.filled_quantity = qty;
     z.held += sign * qty;
-    assert.ok(was === 0 || Math.abs(z.held) < Math.abs(was), 'an exit never sells more than is held');
+    assert.ok(was === 0 || Math.abs(was + sign * qty) < Math.abs(was), 'an exit never sells more than is held');
   };
   z.trade = () => {
     for (const o of z.orders.filter(q => q.status === 'TRIGGER PENDING')) {
-      const hit = o.transaction_type === 'SELL' ? x.price <= o.trigger_price : x.price >= o.trigger_price;
+      const hit = o.transaction_type === 'SELL' ? price(o) <= o.trigger_price : price(o) >= o.trigger_price;
       if (hit) { fill(o, o.quantity); o.status = 'COMPLETE'; }
     }
   };
@@ -62,7 +64,7 @@ function exchange(x) {
       z.orders.push(o);
       if (args.order_type === 'SL-M') o.status = 'TRIGGER PENDING';
       else if (args.order_type === 'LIMIT') {
-        const reach = args.transaction_type === 'BUY' ? args.price >= ask() : args.price <= bid();
+        const reach = args.transaction_type === 'BUY' ? args.price >= ask(args) : args.price <= bid(args);
         const qty = reach ? Math.min(args.quantity, depth()) : 0;
         if (qty) fill(o, qty);
         o.status = qty === args.quantity ? 'COMPLETE' : 'CANCELLED';
@@ -103,16 +105,17 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   const { agent, radar } = svc;
   const client = {
     isConnected: () => x.connected, fetchFunds: async () => ({ net: x.wallet, cash: x.wallet }), fetchTickSize: async () => 0.05, ordersTool: (...a) => x.z.tool(...a),
-    fetchPositions: async () => [{ product: 'MIS', tradingsymbol: 'TCS', quantity: x.z.held }],
+    fetchPositions: async () => (x.prices ? Object.entries(x.z.by).map(([tradingsymbol, quantity]) => ({ product: 'MIS', tradingsymbol, quantity })) : [{ product: 'MIS', tradingsymbol: 'TCS', quantity: x.z.held }]),
     fetchQuotesByKeys: async keys => {
       if (x.quote === null) throw new Error('timeout');
-      return Object.fromEntries(keys.map(k => [k, raw(x.price, x.time, x.quote)]));
+      x.quoted = (x.quoted || 0) + 1;
+      return Object.fromEntries(keys.filter(k => k !== x.noPrice).map(k => [k, raw(x.prices?.[k.slice(4)] ?? x.price, x.time, x.quote)]));
     },
   };
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude' };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', max_open: 1 };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -556,6 +559,75 @@ test('strength rule: buys the strongest rising stock that fits, without asking C
   assert.equal(y.z.sent.length, 2);
   assert.match(JSON.stringify(y.agent.log().checks[0].result.checks), /2 orders today bought nothing/);
   for (const bad of [{ min_strength: 20 }, { min_strength: 65.5 }, { buy_rule: 'all' }]) assert.throws(() => y.agent.updateSettings(bad), e => e.status === 400);
+});
+
+const many = (t, symbols, settings = {}) => {
+  const x = rig(t);
+  x.agent.updateSettings({ buy_rule: 'strength', exit_mode: 'percent', profit_pct: 5, loss_pct: 3, max_open: 3, daily_loss_pct: 5, ...settings });
+  x.prices = Object.fromEntries(symbols.map(s => [s, 100]));
+  x.setups = symbols.map((symbol, i) => setup({ id: `${symbol}-strength-1`, symbol, key: `NSE:${symbol}`, label: symbol, strategy: 'strength', reasons: ['Rising'], entry: 100, reference: 100, score: 99 - i }));
+  x.held = () => x.agent.store.open().map(o => o.symbol).sort();
+  x.stops = () => x.z.orders.filter(o => o.status === 'TRIGGER PENDING').map(o => o.tradingsymbol).sort();
+  return x;
+};
+
+test('several stocks at once: the wallet is shared out, each has its own stop, and each is sold on its own', async t => {
+  const x = many(t, ['A', 'B', 'C', 'D']);
+  await x.step('10:00');
+  assert.deepEqual([x.held(), x.stops(), x.asked], [['A', 'B', 'C'], ['A', 'B', 'C'], 0]);
+  const cost = x.agent.store.open().map(o => o.qty * o.entry);
+  assert.ok(cost.every(c => c > 2900 && c <= 10000 / 3) && x.agent.account().cash >= 0, 'an equal share each, no leverage');
+  x.quoted = 0;
+  await x.agent.watch();
+  assert.equal(x.quoted, 1, 'one price request for all of them');
+  x.prices.A = 106; // over +5%
+  x.prices.B = 96; // under -3%
+  const { setups } = x;
+  x.setups = [];
+  await x.step('10:02');
+  assert.deepEqual(x.held(), ['C']);
+  assert.deepEqual(x.agent.history().map(h => [h.symbol, h.exit_reason]).sort(), [['A', 'TARGET'], ['B', 'STOP']]);
+  x.setups = setups;
+  await x.step('10:05'); // room again: D is next; A and B were traded today
+  assert.deepEqual(x.held(), ['C', 'D']);
+  await x.step('15:16');
+  assert.deepEqual([x.held(), x.stops(), Object.values(x.z.by)], [[], [], [0, 0, 0, 0]]);
+});
+
+test('several stocks at once: trouble with one leaves the others watched, also while an order is being sent', async t => {
+  const x = many(t, ['A', 'B']);
+  await x.step('10:00');
+  x.noPrice = 'NSE:A';
+  x.prices.B = 106;
+  x.agent.sending = true;
+  await x.step('10:02');
+  x.agent.sending = false;
+  assert.deepEqual([x.held(), x.stops()], [['A'], ['A']], 'B reached its target');
+  x.answer = { entry_id: null, confidence: 80, reason: 'Turned', exit_ids: [x.agent.store.open()[0].id], market_view: '' };
+  x.setups = [];
+  await x.step('10:20');
+  await x.step('10:21');
+  assert.deepEqual([x.held(), x.asked], [[], 1]);
+});
+
+test('several stocks at once: all stops together stay inside the daily limit, and a foreign position stops new buys', async t => {
+  const x = many(t, ['A', 'B', 'C'], { daily_loss_pct: 2.3 }); // ₹230 a day, about ₹100 each
+  await x.step('10:00');
+  assert.deepEqual(x.held(), ['A', 'B']);
+  const s = x.agent.riskState();
+  assert.ok(s.dayWorst < -150 && s.dayWorst >= -230 && s.dayPnl > -30);
+  const y = many(t, ['A', 'B']);
+  const second = y.setups.pop();
+  await y.step('10:00');
+  y.setups = [second];
+  y.z.by.OTHER = 5;
+  await y.step('10:05');
+  assert.deepEqual(y.held(), ['A']);
+  assert.match(y.events().join(), /did not open/);
+  delete y.z.by.OTHER;
+  await y.step('10:10');
+  assert.deepEqual(y.held(), ['A', 'B']);
+  for (const v of [0, 11, 2.5]) assert.throws(() => y.agent.updateSettings({ max_open: v }), e => e.status === 400);
 });
 
 test('next buy: the stock in line, and the reason for every strong stock that is not bought', async t => {

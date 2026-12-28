@@ -43,7 +43,7 @@
     const box = (text, extra = '', cls = '') => `<div class="banner ${cls}"><span>${text}</span>${extra}</div>`;
     $('notice').innerHTML = [
       s.blocked && box(esc(s.blocked), '', 'bad'),
-      s.killed && box('<b>Emergency stop is on.</b> No new trades. An open position keeps its stop and target.', '', 'bad'),
+      s.killed && box('<b>Emergency stop is on.</b> No new trades. Open positions keep their stops and targets.', '', 'bad'),
       !c.zerodha.connected && box('<b>Zerodha is not connected.</b> The agent needs live prices and does not trade on sample data.', '<a class="btn small main" href="/app/settings">Log in with Zerodha</a>', 'bad'),
       c.claude && !c.claude.ok && box(`<b>Claude is not ready.</b> ${esc(c.claude.note)}`, '', 'bad'),
       s.claude_error && box(`<b>Claude did not answer last time.</b> ${esc(s.claude_error)}`, '', 'bad'),
@@ -60,7 +60,7 @@
   function nextBuys(n) {
     const x = n.next;
     const reasons = r => (r.why.length ? r.why.map(esc).join('. ') : r === x || r.symbol === x?.symbol ? '<b class="up">Next in line</b>' : 'Fits. A stronger stock goes first');
-    const rule = n.rule === 'strength' ? `Buys the strongest rising stock over strength ${n.min} that fits your limits. Checked every 5 minutes.` : 'Claude picks from breakout and zone setups, or none. The strength rule is off in Settings below.';
+    const rule = n.rule === 'strength' ? `Buys the strongest rising stocks over strength ${n.min} that fit your limits. It holds ${n.held} of up to ${n.max_open} stocks now, with ${rs(n.free)} free. Checked every 5 minutes.` : 'Claude picks from breakout and zone setups, or none. The strength rule is off in Settings below.';
     return `<section class="panel" style="margin-bottom:16px"><header><h2>Next buy</h2><span class="muted" style="font-size:12px">${n.updated ? `Strength at ${when(n.updated)}` : 'Strength is loading'}</span></header>
       ${x && n.rule === 'strength' ? `<p style="font-size:17px"><a class="link" href="${chartUrl(x.symbol)}"><b>${esc(x.symbol)}</b></a> · strength <b>${x.score}</b> · ${inr(x.qty, 0)} share${x.qty === 1 ? '' : 's'} at ${px(x.price)} = ${rs(x.cost)}</p><p class="muted">Sells at <span class="up">${px(x.target)}</span> in profit or <span class="down">${px(x.stop)}</span> in loss.</p>` : `<p><b>${n.rule === 'strength' ? 'No stock to buy now.' : 'Claude decides at the next check.'}</b></p>`}
       ${n.waiting.length ? `<p style="margin-top:8px"><b>Not buying now:</b> ${n.waiting.map(esc).join('. ')}.</p>` : ''}
@@ -76,7 +76,7 @@
       const [{ events }, n] = await Promise.all([api('/api/agent/log'), api('/api/agent/next')]);
       const open = s.open.map(t => `<div class="kv"><span><a class="link" href="${chartUrl(t.symbol)}">${esc(t.label)}</a> · ${t.dir > 0 ? 'bought' : 'sold short'} ${inr(t.qty, 0)}</span><b>${pl(t.pnl)}</b><span>In at</span><b>${px(t.entry)}</b><span>Now</span><b>${px(t.last)}</b><span>Stop</span><b class="down">${px(t.stop)}</b><span>Target</span><b class="up">${px(t.target)}</b></div><p class="muted" style="margin:10px 0">Why: ${esc(t.why)}</p>`).join('');
       return `${nextBuys(n)}<div class="trader2">
-        <section class="panel"><header><h2>Open position</h2>${s.open.length ? '<button class="btn small" id="closeAll">Close now</button>' : ''}</header>${open || '<div class="empty">Nothing open.</div>'}</section>
+        <section class="panel"><header><h2>Open positions${s.open.length ? ` (${s.open.length})` : ''}</h2>${s.open.length ? `<button class="btn small" id="closeAll">${s.open.length > 1 ? 'Close all now' : 'Close now'}</button>` : ''}</header>${open || '<div class="empty">Nothing open.</div>'}</section>
         <section class="panel"><header><h2>Market</h2><b class="${m.open ? 'up' : ''}">${m.open ? 'Open' : 'Closed'}</b></header>${kv([
           [m.open ? 'Closes' : 'Opens', full(m.next)], ['In', esc(m.countdown)], ['Trading hours', `${m.hours} IST`], ['New trades', m.entries], ['Everything closed by', m.flat_by], m.holidays[0] && ['Next holiday', day(m.holidays[0])],
         ])}</section>
@@ -85,7 +85,7 @@
           ['Zerodha', c.zerodha.connected ? 'Connected' : 'Not connected'], c.zerodha.funds && ['Funds available', rs(c.zerodha.funds.cash)], ['Orders', s.blocked ? 'Off on this computer' : c.zerodha.orders_allowed ? 'Allowed' : 'Not allowed yet'],
         ])}</section>
         <section class="panel"><header><h2>Limits</h2><a class="link" href="#settings" data-tab="settings">Change</a></header>${kv([
-          ['Risk per trade', rs(s.limits.risk)], ['Daily loss limit', rs(s.limits.day)], ['Weekly loss limit', rs(s.limits.week)], ['Trades today', `${s.account.trades_today} of ${s.settings.max_trades}`], ['Losses in a row', `${s.account.losses_in_row} of ${s.settings.max_losses}`],
+          ['Risk per trade', rs(s.limits.risk)], ['Daily loss limit', rs(s.limits.day)], ['Weekly loss limit', rs(s.limits.week)], ['Trades today', `${s.account.trades_today} of ${s.settings.max_trades}`], ['Stocks held now', `${s.open.length} of ${s.settings.max_open}`], ['Losses in a row', `${s.account.losses_in_row} of ${s.settings.max_losses}`],
         ])}</section></div>
         <section class="panel"><header><h2>Balance</h2><span class="muted" style="font-size:12px">After every trade, with estimated charges</span></header>${curve(s.stats.curve, s.account.capital, 'Wallet with results')}</section>
         <section class="panel"><header><h2>Latest activity</h2></header>${list(events.slice(0, 12))}</section>`;
@@ -128,7 +128,7 @@
       const R = s.ranges;
       const num = (k, label, step = 1) => `<label>${label}<input name="${k}" type="number" step="${step}" min="${R[k]?.[0] ?? 0}" max="${R[k]?.[1] ?? 100}" value="${c[k]}" required inputmode="decimal"></label>`;
       return `<section class="panel"><header><h2>Settings</h2></header><form class="form" id="form">
-        <label>What to buy<select name="buy_rule"><option value="strength"${c.buy_rule === 'strength' ? ' selected' : ''}>The strongest rising stock</option><option value="claude"${c.buy_rule === 'claude' ? ' selected' : ''}>Claude picks a setup, or none</option></select></label>${num('min_strength', 'Buy when strength is over')}${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
+        <label>What to buy<select name="buy_rule"><option value="strength"${c.buy_rule === 'strength' ? ' selected' : ''}>The strongest rising stocks</option><option value="claude"${c.buy_rule === 'claude' ? ' selected' : ''}>Claude picks a setup, or none</option></select></label>${num('min_strength', 'Buy when strength is over')}${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_open', 'Stocks held at the same time')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
         <label>Claude model<select name="model">${Object.entries(s.models).map(([k, v]) => `<option value="${k}"${k === c.model ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
         <div class="wide row"><button class="btn main">Save</button></div></form>
         <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. For trades it answers at most 80 short requests a day and receives market numbers only. The chat answers up to 60 messages a day and also sees your balances and trades, so it can answer about them. Claude never gets your Zerodha login or keys. It only names a setup; the code checks the limits and places the order.</p></section>`;

@@ -9,7 +9,7 @@ const { TredyeFlowService } = require('../src/service/flow-service');
 const { createDashboardServer } = require('../src/server/server');
 const { Ftt, SKILLS } = require('../src/ftt');
 const { Feed } = require('../src/ftt/feed');
-const { KEYS, MINUTES, WARM_UP, guess, combine } = require('../src/ftt/rules');
+const { KEYS, WARM_UP, guess, combine } = require('../src/ftt/rules');
 const results = require('../src/ftt/results.json');
 
 const T0 = Date.parse('2026-12-27T11:00:00+05:30'); // a Sunday: crypto never closes
@@ -50,14 +50,13 @@ test('FTT rules: only finished candles count, and the signal is the RSI turn', (
 });
 
 test('FTT past test: what the page and the skills say about it is true', () => {
-  const row = (rule, m) => results.rows.find(r => r.rule === rule && r.minutes === m).right;
-  const coin = (c, m) => results.signal.find(r => r.coin === c && r.minutes === m).right;
-  for (const m of [5, 15]) for (const k of [...KEYS, 'together', 'coin']) if (!['rsi', 'rsi_ema'].includes(k)) assert.ok(row(k, m) < results.break_even && row('rsi', m) > results.break_even, `${k} ${m}`);
-  assert.ok(row('rsi', 1) < results.break_even && coin('BTC', 1) < results.break_even);
-  for (const m of MINUTES) assert.ok(coin('BTC', m) < 55.6);
+  const [strong, btc, eth] = results.signal;
+  assert.deepEqual([strong.tier, btc.coin, eth.coin], ['strong', 'BTC', 'ETH']);
+  assert.ok(strong.right > 58 && strong.right < 61 && strong.guesses > 300);
+  assert.ok(btc.right < results.break_even && eth.right > results.break_even && eth.right < strong.right);
+  for (const r of results.rows) if (!['rsi', 'rsi_ema'].includes(r.rule)) assert.ok(r.right < results.break_even, r.rule);
   const skill = fs.readFileSync(path.join(__dirname, '../.claude/skills/ftt-rules/SKILL.md'), 'utf8');
-  assert.ok(skill.includes(`ETH ${MINUTES.map(m => coin('ETH', m).toFixed(1)).join(' / ')}%, BTC ${MINUTES.map(m => coin('BTC', m).toFixed(1)).join(' / ')}%`));
-  assert.ok(skill.includes(`| ${MINUTES.map(m => row('rsi', m).toFixed(1)).join(' / ')}% |`));
+  for (const v of [strong.right, btc.right, eth.right]) assert.ok(skill.includes(`| ${v}% |`), String(v));
 });
 
 test('FTT feed: loads once, then only the new minute, starts again after a hole, and reads prices only while somebody looks', async t => {
@@ -70,12 +69,12 @@ test('FTT feed: loads once, then only the new minute, starts again after a hole,
   await x.go(60000);
   assert.equal(x.calls, 4);
   assert.equal(x.ftt.feed.finished('BTC').at(-1).t, T0 / 1000);
-  x.ftt.view('BTC', 5);
+  x.ftt.view();
   await x.go(3000);
-  assert.equal(x.ftt.price('ETH').ltp, 100);
+  assert.equal(x.ftt.price('ETH'), 100);
   x.down = true;
   await x.go(20000);
-  assert.match(x.ftt.mine('BTC').error, /503/);
+  assert.match(x.ftt.view().error, /503/);
   assert.equal(x.ftt.price('BTC'), null, 'an old price is not shown as live');
   x.down = false;
   await x.go(500 * 60000);
@@ -83,67 +82,85 @@ test('FTT feed: loads once, then only the new minute, starts again after a hole,
   assert.ok(list.length === 400 && list.every((c, i) => !i || c.t - list[i - 1].t === 60));
 });
 
-test('FTT signals: buy time and end time, one at a time, scored on the closing price, none when too late', async t => {
+test('FTT scale: a close just past each price gives exactly that signal', () => {
+  const walk = f => { let c = 100; return Array.from({ length: 120 }, (_, i) => { const o = c; c += f(i); return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }); };
+  for (const list of [walk(i => Math.sin(i / 3)), walk(() => -0.3), walk(() => 0.3)]) {
+    const { up, down } = guess(list, 5).levels;
+    const after = c => guess([...list, { t: 7200, o: c, h: c, l: c, c }], 5).dir;
+    assert.ok(up < down);
+    assert.deepEqual([after(up - 0.001), after(up + 0.001), after(down - 0.001), after(down + 0.001)], [1, 0, 0, -1]);
+  }
+});
+
+const fall = by => m => (m < -20 ? 100 + Math.sin(m / 3) : 100 - (m + 20) * by); // a steady fall in the last 20 minutes
+
+test('FTT predictions: buy time, end time and confidence, one at a time, scored at the end, none when too late', async t => {
   const x = rig(t);
-  x.path = m => (m < -20 ? 100 + Math.sin(m / 3) : 100 - (m + 20) * 0.5); // a fast fall
+  x.path = fall(0.5);
+  x.ltp = 90;
   await x.go(0);
-  const s = x.ftt.mine('BTC', 5).signals;
-  assert.equal(s.length, 1);
-  assert.deepEqual([s[0].dir, s[0].at, s[0].due, s[0].entry], [1, T0, T0 + 300000, x.path(-1)]);
+  const btc = () => x.ftt.view().coins[0];
+  const g = btc().call;
+  assert.deepEqual([g.dir, g.at, g.due, g.entry, g.minutes, g.tier], [1, T0, T0 + 300000, 90, 5, 'normal'], 'at the live price');
+  assert.equal(g.confidence, results.signal[1].right);
   for (let i = 0; i < 4; i++) await x.go(60000);
-  assert.equal(x.ftt.mine('BTC', 5).signals.length, 1, 'the first is still running');
-  assert.deepEqual([x.ftt.mine('ETH', 5).calls.BTC.dir, x.ftt.mine('ETH', 5).calls.BTC.due], [1, T0 + 300000]);
+  assert.equal(x.ftt.log().list.length, 2, 'one for each coin while they run');
+  x.ltp = 91;
   await x.go(60000);
-  const later = x.ftt.mine('BTC', 5).signals;
-  assert.deepEqual([later.length, later[1].result, later[1].exit, later[0].at], [2, 'LOSS', x.path(4), T0 + 300000]);
-  assert.equal(x.ftt.about().live['signal|BTC|5'].right, 0);
+  const l = x.ftt.log();
+  assert.deepEqual([l.list.length, l.list[3].result, l.list[3].exit, l.today.won, l.all.right], [4, 'WIN', 91, 2, 100]);
+  assert.equal(btc().call.at, T0 + 300000, 'the next one follows');
+  x.down = true;
+  await x.go(400000);
+  assert.equal(x.ftt.log().list[0].result, null, 'waits for a price');
+  x.down = false;
+  await x.go(3000);
+  assert.deepEqual([x.ftt.log().list[0].result, x.ftt.log().list[0].exit], ['LOSS', x.path(9)], 'after an outage the candle decides');
   const y = rig(t);
   y.path = x.path;
   await y.go(30000);
-  assert.equal(y.ftt.mine('BTC', 5).signals.length, 0, '30 seconds into the minute');
+  assert.equal(y.ftt.log().list.length, 0, '30 seconds into the minute');
 });
 
-test('FTT practice: guesses are scored at their end, wrong input and too many are refused', async t => {
+test('FTT strong prediction: after an extreme fall, and it may start while a normal one runs', async t => {
   const x = rig(t);
-  const go = (dir, minutes = 5, symbol = 'BTC') => x.ftt.play({ symbol, minutes, dir });
-  assert.throws(() => go(1), /No fresh price/);
-  x.ftt.view('BTC', 5);
+  x.path = m => { const slow = m < -60 ? 0 : (m + 60) * 0.12; return 100 + Math.sin(m) * 0.2 - slow - (m > 1 ? (m - 1) * 6 : 0); };
   await x.go(0);
-  for (const bad of [[1, 5, 'NIFTY'], [1, 30], [2], ['1'], [1, '5']]) assert.throws(() => go(...bad), e => e.status === 400);
-  go(1);
-  assert.equal(go(-1).points, 9800);
-  await x.go(299000);
-  assert.equal(x.ftt.mine('BTC').open.length, 2, 'not over yet');
-  x.ltp = 101;
-  await x.go(2000);
-  let m = x.ftt.mine('BTC');
-  assert.deepEqual([m.won, m.lost, m.points, m.open.length], [1, 1, 9985, 0]);
-  go(1);
-  x.down = true;
-  await x.go(300000 + 181000);
-  m = x.ftt.mine('BTC');
-  assert.deepEqual([m.recent[0].result, m.points], ['VOID', 9985]);
-  x.down = false;
-  x.ftt.view('BTC', 5);
-  await x.go(3000);
-  for (let i = 0; i < 5; i++) go(1);
-  assert.throws(() => go(1), /Up to 5/);
+  for (let i = 0; i < 6; i++) await x.go(60000);
+  const list = x.ftt.log().list.filter(g => g.symbol === 'BTC');
+  const s = list.find(g => g.tier === 'strong');
+  assert.ok(s, JSON.stringify(list));
+  assert.deepEqual([s.dir, s.confidence, x.ftt.view().coins[0].call.id], [1, results.signal[0].right, s.id]);
+});
+
+test('FTT log: older entries come in pages, and earlier 1 and 15-minute rows stay out', t => {
+  const x = rig(t);
+  const row = (i, minutes = 5) => x.ftt.add({ at: T0 + i, source: 'signal', symbol: 'BTC', minutes, dir: 1, entry: 100, due: T0 + 1 + i, exit: 101, result: 'WIN' });
+  for (let i = 0; i < 40; i++) row(i);
+  row(50, 1);
+  row(51, 15);
+  const a = x.ftt.log();
+  const b = x.ftt.log(a.list.at(-1).id);
+  assert.deepEqual([a.list.length, a.more, b.list.length, b.more, a.all.won], [30, true, 10, false, 40]);
+  assert.equal(new Set([...a.list, ...b.list].map(g => g.id)).size, 40);
 });
 
 test('FTT Claude: gets the four skills and numbers only, its confidence is capped, and each answer is scored', async t => {
   const x = rig(t);
-  x.ftt.view('ETH', 5);
+  await assert.rejects(x.ftt.consult({ symbol: 'ETH' }), /No fresh price/);
+  await assert.rejects(x.ftt.consult({ symbol: 'NIFTY' }), e => e.status === 400);
+  x.ftt.view();
   await x.go(0);
-  const v = await x.ftt.consult({ symbol: 'ETH', minutes: 5 });
-  assert.deepEqual([v.claude.dir, v.claude.confidence, v.asking], [1, 58, false]);
+  const c = (await x.ftt.consult({ symbol: 'ETH' })).coins[1];
+  assert.deepEqual([c.claude.dir, c.claude.confidence, c.asking], [1, 61, false]);
   const [q] = x.asked;
   assert.equal(SKILLS.length, 4);
   for (const s of SKILLS) assert.ok(q.system.includes(`<skill name="${s}">`), s);
   assert.ok(!/token|api_key|secret|wallet/i.test(JSON.stringify(q.input)));
   x.ltp = 99;
   await x.go(301000);
-  assert.equal(x.ftt.view('ETH', 5).claude.result, 'LOSS');
-  assert.equal(x.ftt.about().live['claude|all'].right, 0);
+  assert.equal(x.ftt.view().coins[1].claude.result, 'LOSS');
+  assert.equal(x.ftt.log().list.filter(g => g.symbol === 'ETH' && g.entry === 100 && g.due === T0 + 302000).length, 0, 'not mixed into the log');
 });
 
 test('FTT stays apart: no broker, no platform, no Tradely parts, and its skills are not offered to the trader', async t => {
@@ -162,42 +179,10 @@ test('FTT stays apart: no broker, no platform, no Tradely parts, and its skills 
     assert.ok(!/Tradely|nav-rail|chat\.js|rail-alerts|splash|radar\.js/.test(await res.text()), p);
   }
   assert.ok((await (await fetch(`${base}/nav-rail.js`)).text()).includes("'/FTT'"), 'Tradely links to it');
-  assert.ok((await (await fetch(`${base}/static/site/ftt.js`)).text()).includes('Switch to Tradely'), 'and back');
   assert.equal((await fetch(`${base}/app/ftt`, { redirect: 'manual' })).headers.get('location'), '/FTT');
-  for (const p of ['/static/site/ftt.css', '/static/site/ftt.svg', '/api/ftt/about', '/api/ftt/view/BTC?m=5', '/api/ftt/mine?s=ETH&m=1', '/api/ftt/auto']) assert.equal((await fetch(base + p)).status, 200, p);
-  assert.equal((await fetch(`${base}/api/ftt/view/NIFTY`)).status, 404);
-  const post = (body, headers = {}) => fetch(`${base}/api/ftt/guess`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   await x.go(0);
-  assert.equal((await post({ symbol: 'BTC', minutes: 5, dir: 1 })).status, 200);
-  assert.equal((await post({ symbol: 'BTC', minutes: 5, dir: 9 })).status, 400);
-  assert.equal((await post({ symbol: 'BTC', minutes: 5, dir: 1 }, { Origin: 'https://evil.example' })).status, 403);
-});
-
-test('FTT scale: a close just past each price gives exactly that signal', () => {
-  const walk = f => { let c = 100; return Array.from({ length: 120 }, (_, i) => { const o = c; c += f(i); return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }); };
-  for (const list of [walk(i => Math.sin(i / 3)), walk(() => -0.3), walk(() => 0.3)]) {
-    const { up, down } = guess(list, 5).levels;
-    const after = c => guess([...list, { t: 7200, o: c, h: c, l: c, c }], 5).dir;
-    assert.ok(up < down);
-    assert.deepEqual([after(up - 0.001), after(up + 0.001), after(down - 0.001), after(down + 0.001)], [1, 0, 0, -1]);
-  }
-});
-
-test('FTT automatic practice: follows signals of its length at the live price, logs amount and result, and can be switched off', async t => {
-  const x = rig(t);
-  x.path = m => (m < -20 ? 100 + Math.sin(m / 3) : 100 - (m + 20) * 0.5);
-  x.ltp = 90;
-  await x.go(0);
-  let a = x.ftt.trades();
-  assert.deepEqual([a.on, a.list.length, a.balance], [true, 2, 9800], 'BTC and ETH, one each, only 5 minutes');
-  assert.deepEqual([a.list[0].entry, a.list[0].amount, a.list[0].dir, a.list[0].due, a.list[0].at], [90, 100, 1, T0 + 300000, x.time]);
-  x.ltp = 91;
-  assert.throws(() => x.ftt.setAuto({ on: true, amount: 70, minutes: 5 }), e => e.status === 400);
-  x.ftt.setAuto({ on: false, amount: 250, minutes: 5 });
-  await x.go(300000);
-  a = x.ftt.trades();
-  assert.deepEqual([a.list.length, a.list[0].result, a.list[0].exit, a.list[0].net, a.today, a.balance, a.won], [2, 'WIN', 91, 85, 170, 10170, 2]);
-  const again = new Ftt(x.svc, { feed: x.ftt.feed });
-  assert.deepEqual([again.auto.on, again.auto.amount], [false, 250], 'kept after a restart');
-  assert.equal(x.ftt.mine('BTC').points, 10000, 'the user\'s own points are separate');
+  for (const p of ['/static/site/ftt.css', '/static/site/ftt.svg', '/api/ftt/now', '/api/ftt/log', '/api/ftt/log?before=5']) assert.equal((await fetch(base + p)).status, 200, p);
+  const post = (body, headers = {}) => fetch(`${base}/api/ftt/claude`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  assert.equal((await post({ symbol: 'NIFTY' })).status, 400);
+  assert.equal((await post({ symbol: 'BTC' }, { Origin: 'https://evil.example' })).status, 403);
 });

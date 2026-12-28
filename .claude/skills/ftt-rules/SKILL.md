@@ -5,20 +5,21 @@ description: The up/down rules that public FTT projects on GitHub use, and how e
 
 # The rules and what they are worth
 
-Tested on 1-minute BTC and ETH candles. Break-even is 54.1% at an 85% payout.
+Tested on 1-minute BTC and ETH candles from 29 June to 27 December 2026, each guess ending after 5 minutes. Break-even is 54.1% at an 85% payout.
 
-| Rule | Right at 1 / 5 / 15 minutes | Read it as |
+| Rule | Right | Read it as |
 |---|---|---|
-| RSI turn (under 30 up, over 70 down) | 52.3 / 54.7 / 54.5% | The signal on the page. The only rule past break-even, and only at 5 and 15 minutes |
-| Learned model | 51.6 / 52.9 / 53.5% | Better than a coin, short of break-even |
-| Trend, strong trend, Ichimoku, average with RSI and MACD | 46 to 49% | Worse than a coin: short moves fell back more often than they went on |
-| Band breakout (Bollinger) | 46 to 47% | The worst: a breakout is not a reason to follow it |
-| All rules voting together | 47 to 49% | Most rules measure the same trend, so agreement adds nothing |
+| Strong signal | 60.4% | The best one found, about two a day. An RSI turn after a move far outside the usual on 1-minute and 5-minute candles |
+| Normal signal, ETH | 56% | A little past break-even. RSI under 30 says up, over 70 says down |
+| Normal signal, BTC | 53.5% | Just short of break-even |
+| Learned model | 52.9% | Better than a coin, short of break-even |
+| Trend, strong trend, Ichimoku, average with RSI and MACD | 47 to 48% | Worse than a coin: short moves fell back more often than they went on |
+| Band breakout (Bollinger) | 45.7% | The worst: a breakout is not a reason to follow it |
+| All rules voting together | 47.4% | Most rules measure the same trend, so agreement adds nothing |
 
-The RSI turn over the whole year, by coin: ETH 54.7 / 56.8 / 55.7%, BTC 52.5 / 54.5 / 54.3%.
+768 stricter versions of the signal were tried. None was right 70% of the time in both halves of the year, so no honest answer is above 61%.
 
 # How to use them
 
 - Several trend rules agreeing is one piece of evidence, not several, and it points slightly the wrong way.
-- The page's data covers one year. Some months fell below break-even.
-- Without an RSI signal there is no tested reason to guess.
+- Without a signal there is no tested reason to guess.

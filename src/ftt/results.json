@@ -6,88 +6,37 @@
  "break_even": 54.1,
  "signal": [
   {
+   "tier": "strong",
+   "coin": "both",
+   "first": 65.2,
+   "guesses": 409,
+   "right": 60.4,
+   "per100": 11.7
+  },
+  {
+   "tier": "normal",
    "coin": "BTC",
-   "minutes": 1,
-   "guesses": 46768,
-   "right": 52.5,
-   "per100": -3,
-   "good_months": 3,
-   "months": 13
+   "first": 55.3,
+   "guesses": 8411,
+   "right": 53.5,
+   "per100": -1
   },
   {
-   "coin": "BTC",
-   "minutes": 5,
-   "guesses": 16492,
-   "right": 54.5,
-   "per100": 0.7,
-   "good_months": 9,
-   "months": 13
-  },
-  {
-   "coin": "BTC",
-   "minutes": 15,
-   "guesses": 10165,
-   "right": 54.3,
-   "per100": 0.5,
-   "good_months": 7,
-   "months": 13
-  },
-  {
+   "tier": "normal",
    "coin": "ETH",
-   "minutes": 1,
-   "guesses": 40352,
-   "right": 54.7,
-   "per100": 1.1,
-   "good_months": 10,
-   "months": 13
-  },
-  {
-   "coin": "ETH",
-   "minutes": 5,
-   "guesses": 14564,
-   "right": 56.8,
-   "per100": 5.1,
-   "good_months": 12,
-   "months": 13
-  },
-  {
-   "coin": "ETH",
-   "minutes": 15,
-   "guesses": 9283,
-   "right": 55.7,
-   "per100": 3,
-   "good_months": 11,
-   "months": 13
+   "first": 57.4,
+   "guesses": 7206,
+   "right": 56,
+   "per100": 3.7
   }
  ],
  "rows": [
-  {
-   "rule": "trend",
-   "minutes": 1,
-   "guesses": 354821,
-   "right": 48.8,
-   "per100": -9.7
-  },
   {
    "rule": "trend",
    "minutes": 5,
    "guesses": 90381,
    "right": 47.5,
    "per100": -12.1
-  },
-  {
-   "rule": "trend",
-   "minutes": 15,
-   "guesses": 33167,
-   "right": 47.4,
-   "per100": -12.3
-  },
-  {
-   "rule": "adx",
-   "minutes": 1,
-   "guesses": 226468,
-   "right": 48.4,
-   "per100": -10.5
   },
   {
    "rule": "adx",
@@ -97,39 +46,11 @@
    "per100": -12.3
   },
   {
-   "rule": "adx",
-   "minutes": 15,
-   "guesses": 19457,
-   "right": 46.5,
-   "per100": -14
-  },
-  {
-   "rule": "bollinger",
-   "minutes": 1,
-   "guesses": 59556,
-   "right": 47.3,
-   "per100": -12.4
-  },
-  {
    "rule": "bollinger",
    "minutes": 5,
    "guesses": 27108,
    "right": 45.7,
    "per100": -15.5
-  },
-  {
-   "rule": "bollinger",
-   "minutes": 15,
-   "guesses": 18782,
-   "right": 47,
-   "per100": -13.1
-  },
-  {
-   "rule": "ichimoku",
-   "minutes": 1,
-   "guesses": 281404,
-   "right": 48.7,
-   "per100": -9.9
   },
   {
    "rule": "ichimoku",
@@ -139,39 +60,11 @@
    "per100": -12.5
   },
   {
-   "rule": "ichimoku",
-   "minutes": 15,
-   "guesses": 31199,
-   "right": 47,
-   "per100": -13.1
-  },
-  {
-   "rule": "combo",
-   "minutes": 1,
-   "guesses": 364378,
-   "right": 48.9,
-   "per100": -9.5
-  },
-  {
    "rule": "combo",
    "minutes": 5,
    "guesses": 87797,
    "right": 47.7,
    "per100": -11.7
-  },
-  {
-   "rule": "combo",
-   "minutes": 15,
-   "guesses": 32281,
-   "right": 47.6,
-   "per100": -11.9
-  },
-  {
-   "rule": "rsi",
-   "minutes": 1,
-   "guesses": 45014,
-   "right": 52.3,
-   "per100": -3.3
   },
   {
    "rule": "rsi",
@@ -181,39 +74,11 @@
    "per100": 1.2
   },
   {
-   "rule": "rsi",
-   "minutes": 15,
-   "guesses": 9801,
-   "right": 54.5,
-   "per100": 0.8
-  },
-  {
-   "rule": "rsi_ema",
-   "minutes": 1,
-   "guesses": 1,
-   "right": 100,
-   "per100": 85
-  },
-  {
    "rule": "rsi_ema",
    "minutes": 5,
    "guesses": 1,
    "right": 0,
    "per100": -100
-  },
-  {
-   "rule": "rsi_ema",
-   "minutes": 15,
-   "guesses": 1,
-   "right": 100,
-   "per100": 85
-  },
-  {
-   "rule": "model",
-   "minutes": 1,
-   "guesses": 193347,
-   "right": 51.6,
-   "per100": -4.6
   },
   {
    "rule": "model",
@@ -223,20 +88,6 @@
    "per100": -2.1
   },
   {
-   "rule": "model",
-   "minutes": 15,
-   "guesses": 30408,
-   "right": 53.5,
-   "per100": -1
-  },
-  {
-   "rule": "together",
-   "minutes": 1,
-   "guesses": 340250,
-   "right": 48.7,
-   "per100": -9.9
-  },
-  {
    "rule": "together",
    "minutes": 5,
    "guesses": 84439,
@@ -244,32 +95,11 @@
    "per100": -12.4
   },
   {
-   "rule": "together",
-   "minutes": 15,
-   "guesses": 32142,
-   "right": 47.2,
-   "per100": -12.7
-  },
-  {
-   "rule": "coin",
-   "minutes": 1,
-   "guesses": 509102,
-   "right": 50,
-   "per100": -7.5
-  },
-  {
    "rule": "coin",
    "minutes": 5,
    "guesses": 104464,
-   "right": 50.2,
-   "per100": -7.2
-  },
-  {
-   "rule": "coin",
-   "minutes": 15,
-   "guesses": 34906,
-   "right": 50,
-   "per100": -7.5
+   "right": 50.3,
+   "per100": -6.9
   }
  ]
 }

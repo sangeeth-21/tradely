@@ -5,7 +5,7 @@ description: Explains fixed time trades (FTT, also called binary options or up/d
 
 # What a fixed time trade is
 
-A person guesses whether a price will be higher or lower after a set time, such as 1, 5 or 15 minutes. Only the direction at the end counts, not the size of the move and not what happens in between. There is no stop and no early exit.
+A person guesses whether a price will be higher or lower after a set time, 5 minutes on this page. Only the direction at the end counts, not the size of the move and not what happens in between. There is no stop and no early exit.
 
 - Right: the stake comes back plus a fixed payout, 85% on this page.
 - Wrong: the whole stake is lost.

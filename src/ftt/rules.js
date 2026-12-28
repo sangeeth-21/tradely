@@ -6,7 +6,7 @@
  */
 const model = require('./model.json');
 
-const MINUTES = [1, 5, 15]; // counted on 1-minute candles
+const MINUTES = [5]; // counted on 1-minute candles
 const PAYOUT = 0.85; // won per ₹1 on a right guess; a wrong one loses the ₹1
 const BREAK_EVEN = Math.round(1000 / (1 + PAYOUT)) / 10; // percent of guesses that must be right
 const WARM_UP = 60; // candles before the first guess
@@ -65,6 +65,8 @@ function indicators(candles) {
     return (h + l) / 2;
   };
   const [fast, base] = [new Float64Array(n), new Float64Array(n)];
+  const rsi5 = new Float64Array(n).fill(50); // the same RSI on finished 5-minute candles
+  let [u5, d5, last5] = [0, 0, null];
   for (let i = 0; i < n; i++) {
     const from = Math.max(0, i - 19);
     let s = 0;
@@ -73,10 +75,18 @@ function indicators(candles) {
     let v = 0;
     for (let j = from; j <= i; j++) v += (c[j] - sma[i]) ** 2;
     sd[i] = Math.sqrt(v / (i - from + 1));
+    rsi5[i] = i ? rsi5[i - 1] : 50;
+    if ((candles[i].t + 60) % 300 === 0) {
+      const by = last5 === null ? 0 : c[i] - last5;
+      u5 += (Math.max(by, 0) - u5) / 14;
+      d5 += (Math.max(-by, 0) - d5) / 14;
+      last5 = c[i];
+      if (u5 + d5) rsi5[i] = (100 * u5) / (u5 + d5);
+    }
     fast[i] = mid(i, 9);
     base[i] = mid(i, 26);
   }
-  return { c, up, down, rsi, atr, plus, minus, adx, macd, signal, sma, sd, fast, base, e9: ema(c, 9), e14: ema(c, 14), e21: ema(c, 21) };
+  return { c, up, down, rsi, rsi5, atr, plus, minus, adx, macd, signal, sma, sd, fast, base, e9: ema(c, 9), e14: ema(c, 14), e21: ema(c, 21) };
 }
 
 /** What the model looks at, each in units of the coin's own usual move. */
@@ -117,6 +127,18 @@ function combine(v) {
   return Math.abs(sum) >= 2 ? Math.sign(sum) : 0;
 }
 
+/**
+ * A strong signal: the RSI turn after a fall or rise that is far outside the usual, on 1-minute and 5-minute candles.
+ * The limits were chosen on the first half of the test year only.
+ */
+function strong(x, i) {
+  const d = x.rsi[i] < 25 ? 1 : x.rsi[i] > 75 ? -1 : 0;
+  if (!d || i < 5) return false;
+  const far = -d * (x.c[i] - x.sma[i]) >= 2.5 * x.sd[i];
+  const fast = -d * (x.c[i] - x.c[i - 5]) >= 6 * x.atr[i];
+  return far && fast && (d > 0 ? x.rsi5[i] < 35 : x.rsi5[i] > 65);
+}
+
 /** The prices the next 1-minute candle must close under (Up signal) or over (Down signal). */
 function levels(x, i) {
   const [u, d] = [x.up[i] * 13, x.down[i] * 13];
@@ -130,11 +152,11 @@ function levels(x, i) {
 /** The reading at the last of these finished candles, or null when there are too few. dir is the signal: the RSI turn, the best rule in the past test. */
 function guess(candles, minutes) {
   if (candles.length < WARM_UP) return null;
-  const x = indicators(candles.slice(-300));
+  const x = indicators(candles.slice(-400));
   const i = x.c.length - 1;
   const v = votes(x, i, minutes);
   const up = chance(features(x, i), model.weights[minutes]);
-  return { dir: v.rsi, up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i], levels: levels(x, i) };
+  return { dir: v.rsi, strong: strong(x, i), up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i], levels: levels(x, i) };
 }
 
-module.exports = { RULES, KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, chance, votes, combine, guess };
+module.exports = { RULES, KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, chance, votes, combine, strong, guess };

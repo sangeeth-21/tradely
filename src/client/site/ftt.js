@@ -37,14 +37,14 @@
       <b class="price" id="price">–</b><div><small>India time</small><b id="clock">–</b></div></header>
     <div id="notice" role="status"></div>
     <div class="pane" id="trade">
-      <section class="call" id="now"><div class="top"><span class="arrow" id="arrow"></span><div><small id="sub">Bitcoin, 5 minutes</small><b id="title" aria-live="polite">Loading…</b><span id="hint"></span></div></div>
+      <section class="call" id="now"><div class="top"><span class="arrow" id="arrow">${icon(0)}</span><div><small id="sub">Bitcoin, 5 minutes</small><b id="title" aria-live="polite">Loading…</b><span id="hint"></span></div></div>
         <div><div class="when"><div><small id="buyT">Next buy time</small><b id="buy">–</b></div><div><small id="countT">Decides in</small><b id="count">–</b></div><div><small>End time</small><b id="end">–</b></div></div><div class="prog"><i id="prog"></i></div></div>
-        <div class="scales" id="meter"><div class="zone" role="img" aria-label="How close the bot is to a trade"><i></i><i></i><i></i><u id="here"></u></div><div class="scale"><span>Buy Down</span><span id="push"></span><span>Buy Up</span></div></div></section>
+        <div class="scales" id="meter"><div class="zone" role="img" aria-label="How close the bot is to a trade"><i></i><i></i><i></i><u id="here" style="left:50%"></u></div><div class="scale"><span>Buy Down</span><span id="push"></span><span>Buy Up</span></div></div></section>
       <div class="desk"><section class="chart card"><header><h2>Bitcoin, 1-minute candles</h2><button type="button" class="sound" id="sound"></button></header><div id="chart" role="img" aria-label="Bitcoin 1-minute candles with the bot's trades"></div></section>
-        <section class="card"><header><h2>Bot trades</h2></header><div id="score"></div><div class="mini" id="lately"></div><a class="link" href="#/trades">See all trades</a></section></div>
+        <section class="card"><header><h2>Bot trades</h2></header><div id="score"></div><div class="mini" id="lately"><p class="empty">Loading…</p></div><a class="link" href="#/trades">See all trades</a></section></div>
     </div>
-    <section class="pane card" id="trades"><header><h2>Every bot trade</h2></header><div id="rows"></div><button type="button" class="more" id="more" hidden>Show older</button></section>
-    <section class="pane card" id="strategies"></section>
+    <section class="pane card" id="trades"><header><h2>Every bot trade</h2></header><div id="rows"><p class="empty">Loading…</p></div><button type="button" class="more" id="more" hidden>Show older</button></section>
+    <section class="pane card" id="strategies"><p class="empty">Loading…</p></section>
     <section class="pane card" id="claude"><header><h2>Ask Claude</h2></header><p class="soft">Claude reads the candles and every strategy, then gives its own view. It does not change the bot's trades.</p><div id="answer"></div><button type="button" class="ask" id="ask">Ask Claude</button></section>
     <div class="pane two" id="help"><section class="card"><header><h2>How to use it</h2></header><ol class="steps">
         <li><b>Wait</b><span>The bot decides at the start of every minute. The marker shows how close it is to a trade.</span></li>
@@ -219,7 +219,9 @@
   }
   setInterval(() => { second(); draw(); }, 1000);
   document.addEventListener('visibilitychange', second);
-  second().then(go);
+  go();
+  loadLog().catch(() => {}); // both at once, so the trades do not wait for the price
+  second().then(draw);
 
   let audio;
   function ring() {

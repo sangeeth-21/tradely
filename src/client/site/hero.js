@@ -4,7 +4,7 @@
   const { esc, inr, tone, api } = window.OB;
   const rs = v => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}₹${inr(Math.abs(v), 2)}`);
   const pl = v => `<span class="${tone(v)}">${v > 0 ? '+' : ''}${rs(v)}</span>`;
-  const WHY = { ENTRY: 'Opened by Claude', TARGET: 'Profit margin reached', STOP: 'Loss margin reached', EOD: 'Closed at 15:15', CLAUDE: 'Closed early by Claude', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
+  const WHY = { ENTRY: 'Bought by the AI Trader', TARGET: 'Profit margin reached', STOP: 'Loss margin reached', EOD: 'Closed at 15:15', CLAUDE: 'Closed early by Claude', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
   const IST = { timeZone: 'Asia/Kolkata' };
   const time = t => new Date(t).toLocaleTimeString('en-IN', { ...IST, hour: '2-digit', minute: '2-digit', hour12: false });
   const sec = t => new Date(t).toLocaleTimeString('en-IN', { ...IST, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -18,9 +18,21 @@
     return `${d ? `${d}d ` : ''}${two(Math.floor(s / 3600) % 24)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
   }
 
+  /** One held stock: its result, and where the price stands between the two selling prices. */
+  function holdCard(t) {
+    const [lo, hi] = [Math.min(t.stop, t.target), Math.max(t.stop, t.target)];
+    const at = v => Math.max(0, Math.min(100, ((v - lo) / (hi - lo || 1)) * 100)).toFixed(1);
+    const end = v => `<span class="${v === t.target ? 'up' : 'down'}">${rs(v)}<small>${v === t.target ? 'sells in profit' : 'sells in loss'}</small></span>`;
+    return `<article class="hold"><div class="hold-top"><b>${esc(t.label)}</b><b>${pl(t.pnl)}</b></div>
+      <div class="hold-top muted"><span>${inr(t.qty, 0)} ${t.dir > 0 ? 'bought' : 'sold short'} at ${rs(t.entry)}</span><span>now <b>${rs(t.last)}</b></span></div>
+      <div class="track" role="img" aria-label="Price ${rs(t.last)}, between ${rs(lo)} and ${rs(hi)}"><u style="left:${at(t.entry)}%"></u><i class="${t.pnl >= 0 ? 'good' : 'poor'}" style="left:${at(t.last)}%"></i></div>
+      <div class="hold-top ends">${end(lo)}${end(hi)}</div></article>`;
+  }
+
   /** Draws into el. onChange runs after the user switched the trader or saved the margins. */
-  function mount(el, { onChange = () => {} } = {}) {
-    el.innerHTML = `<p class="live" id="hLive">Connecting…</p><section class="today" id="hDay" aria-label="Today"></section><div id="hAllow"></div><div class="hero-grid">
+  function mount(el, { onChange = () => {}, brief = false } = {}) {
+    el.classList.toggle('brief', brief); // the AI Trader page has its own list of positions and trades
+    el.innerHTML = `<p class="live" id="hLive">Connecting…</p><section class="today" id="hDay" aria-label="Today"></section><div id="hHold" class="holds"></div><div id="hAllow"></div><div class="hero-grid">
       <section class="hero" aria-label="AI Trader">
         <p class="hero-title" id="hTitle">Loading…</p>
         <p class="hero-clock num" id="hClock" role="timer" aria-live="off">--:--:--</p>
@@ -41,7 +53,7 @@
           <div class="wallet-row" id="hFunds"></div></section>
       </div></div>
       <section class="panel fills"><header><h2>Buys and sells</h2><span class="tag g">Real money</span><a class="link" href="/app/trader#history">All trades</a></header>
-        <div id="hHold"></div><div id="hFills"></div><p class="note" id="hSkills"></p></section>`;
+        <div id="hFills"></div><p class="note" id="hSkills"></p></section>`;
     const $ = id => el.querySelector(`#${id}`);
     const put = (id, html) => { const x = $(id); if (x.shown !== html) x.innerHTML = x.shown = html; }; // redrawn every second: leave what did not change alone
     const form = $('hForm');
@@ -99,9 +111,9 @@
         card('', 'Loss', `<span class="${d.loss ? 'down' : ''}">${rs(d.loss)}</span>`, n(d.lost, 'trade')),
         card('', 'Tax and charges', d.charges ? `−${rs(d.charges)}` : rs(0), 'STT, GST, brokerage and fees, estimated'),
       ].join(''));
-      put('hHold', s.open.map(t => `<div class="hold"><div><span class="muted">Holding now</span><b>${esc(t.label)}</b><small>${inr(t.qty, 0)} ${t.dir > 0 ? 'bought' : 'sold short'} at ${rs(t.entry)}</small></div><div><span class="muted">Price now</span><b>${rs(t.last)}</b><small>${pl(t.pnl)} after charges</small></div><div><span class="muted">${t.dir > 0 ? 'Sells' : 'Buys back'} by itself at</span><b><span class="up">${rs(t.target)}</span> or <span class="down">${rs(t.stop)}</span></b><small>checked every 2 seconds</small></div></div>`).join(''));
+      put('hHold', s.open.map(holdCard).join(''));
       put('hFills', s.orders.length
-        ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}</small></span><span class="why">${WHY[o.purpose] || ''}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`
+        ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}<em> · ${WHY[o.purpose] || ''}</em></small></span><span class="why">${WHY[o.purpose] || ''}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`
         : `<div class="empty">No trades yet. ${on ? 'The first buy and its sale appear here by themselves.' : 'Turn the AI Trader on to start.'}</div>`);
       put('hSkills', `Claude uses ${c.skills.length} <a class="link" href="/app/skills">${c.skills.length === 1 ? 'skill' : 'skills'}</a> to choose trades. It buys and sells without asking you, and passes when no setup is good enough.`);
       put('hAllow', !s.blocked && a.zerodha.connected && !a.zerodha.orders_allowed
@@ -184,5 +196,5 @@
     addEventListener('tradely:agent', load); // from the page's own live connection, or the chat: a browser allows only six per site
     return { load };
   }
-  window.TraderHero = { mount };
+  window.TraderHero = { mount, holdCard };
 })();

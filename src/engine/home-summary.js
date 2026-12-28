@@ -31,12 +31,12 @@ function pickTop(list, n = 3) {
   return out;
 }
 
-function card(s, rank) {
+function card(s, rank, scoreOf) {
   const x = s.x || null;
   return {
     sym: s.s, name: s.n, sector: s.sec, side: s.g, rank,
     chg: s.c, ltp: s.l, vwap: s.f?.vw ?? null,
-    strength: Math.min(100, Math.round(s.strengthScore ?? s.setupScore ?? 0)), agree: s.flowAgree, checks: s.flowTotal, oi: s.f?.oi ?? null,
+    strength: scoreOf(s.s) ?? Math.min(100, Math.round(s.strengthScore ?? s.setupScore ?? 0)), agree: s.flowAgree, checks: s.flowTotal, oi: s.f?.oi ?? null,
     chart: x?.k
       ? { iv: x.k.iv, o: x.k.o, h: x.k.h, l: x.k.l, c: x.k.c, w: x.k.w || null, zone: x.nz ? null : x.z, stop: x.nz ? null : x.sl, targets: x.nz ? null : x.t, projected: x.pj || 0 }
       : null,
@@ -102,7 +102,8 @@ function marketLean(stocks, sectors) {
   return { label, votes, sectorsUp: sectors.filter(s => s.chg > 0).length, sectorsDown: sectors.filter(s => s.chg < 0).length };
 }
 
-function buildHomeSummary(snap) {
+/** scoreOf(symbol): the strength the Board shows, so one stock never has two. */
+function buildHomeSummary(snap, scoreOf = () => undefined) {
   const stocks = snap.stocks || [];
   const meta = snap.meta || {};
   const sectors = (meta.allSectors || []).map(({ sec, chg, adv, n }) => ({ sec, chg, adv, n }));
@@ -113,7 +114,7 @@ function buildHomeSummary(snap) {
     source: meta.universe?.source, note: meta.universe?.note,
     counts: { all: stocks.length, bull: bulls.length, bear: bears.length, withCandles: stocks.filter(s => s.q).length },
     depth: marketDepth(stocks),
-    top: { bull: pickTop(bulls).map((s, i) => card(s, i + 1)), bear: pickTop(bears).map((s, i) => card(s, i + 1)) },
+    top: { bull: pickTop(bulls).map((s, i) => card(s, i + 1, scoreOf)), bear: pickTop(bears).map((s, i) => card(s, i + 1, scoreOf)) },
     lean: marketLean(stocks, sectors),
     sectors, flow: sectorFlow(stocks, meta.el),
   };

@@ -166,13 +166,11 @@ body.ob-page { box-sizing: border-box; height: 100dvh; min-height: 0; overflow: 
 .wallet-sum { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; } .wallet-sum b { font-size: 34px; font-weight: 800; line-height: 1.2; letter-spacing: -.02em; } .wallet-sum span { font-size: 13px; }
 .wallet-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; } .wallet .wallet-row:not(:empty) { margin-top: 12px; }
 .wallet-row > div { padding: 10px 14px; border-radius: 16px; background: var(--raised); min-width: 0; } .wallet-row span { font-size: 12px; } .wallet-row b, .wallet-row b span { display: block; font-size: 17px; overflow-wrap: anywhere; }
-.hold { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; padding: 14px 16px; border: 1px solid #D3E9DF; border-radius: 18px; background: #EFF9F5; }
-.hold > div > * { display: block; } .hold b { font-size: 17px; } .hold b span { display: inline; } .hold :is(small, .muted) { font-size: 12px; }
 .fill-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .fill-list li { display: grid; grid-template-columns: 56px minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--hair); } .fill-list li:last-child { border-bottom: 0; }
 .fill-list :is(.what, .res) > * { display: block; } .fill-list small, .fill-list .why { color: var(--ink-2); font-size: 13px; } .fill-list .res { text-align: right; }
 .side.buy, .side.sell { padding: 7px 0; border-radius: 99px; text-align: center; font-size: 13px; font-weight: 700; } .side.buy { color: var(--bull-hi); background: color-mix(in srgb, var(--bull) 14%, transparent); } .side.sell { color: var(--go-ink); background: #FFE7C2; }
-@media (max-width: 600px) { .hold { grid-template-columns: 1fr 1fr; } .hold > div:last-child { grid-column: 1 / -1; } .fill-list li { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 12px; } .fill-list .why { grid-column: 2 / -1; grid-row: 2; } .wallet-row > div { padding: 9px 10px; } .wallet-row b, .wallet-row b span { font-size: 15px; } }
+@media (max-width: 600px) { .fill-list li { grid-template-columns: 52px minmax(0, 1fr) auto; gap: 4px 12px; } .fill-list .why { display: none; } .fill-list small em { display: inline; } .fill-list li:nth-child(n+7) { display: none; } .wallet-row > div { padding: 9px 10px; } .wallet-row b, .wallet-row b span { font-size: 15px; } }
 @media (max-width: 1000px) { .hero-grid { grid-template-columns: minmax(0, 1fr); } .hero { min-height: 0; } }
 @media (max-width: 420px) { .step { padding: 0 12px; font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .hero { transition: none; } }
@@ -186,5 +184,32 @@ body.ob-page { box-sizing: border-box; height: 100dvh; min-height: 0; overflow: 
 .today .net b { font-size: 34px; line-height: 1.2; } .today .good { background: #E9F8F2; border-color: #BFE0D3; } .today .poor { background: #FDEFEF; border-color: #F2CFCF; }
 @media (max-width: 1000px) { .today { grid-template-columns: repeat(2, minmax(0, 1fr)); } .today .net { grid-column: 1 / -1; } }
 @media (max-width: 600px) { .today { gap: 8px; } .today > div { padding: 11px 14px; border-radius: 18px; } .today b { font-size: 20px; } }
+#hLive { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: #A32020; } #hLive::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; } #hLive.ok { color: #0B6B4A; }
 
-.live { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: #A32020; } .live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; } .live.ok { color: #0B6B4A; }
+/* held stocks */
+.fill-list small em { display: none; font-style: normal; }
+.holds { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; } .holds:empty, .brief .holds { display: none; }
+.hold { padding: 14px 18px; border: 1px solid #D3E9DF; border-radius: 22px; background: #fff; box-shadow: var(--lift); } .panel .hold { box-shadow: none; background: #F7FBF9; }
+.hold-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 13px; } .hold-top:first-child b { font-size: 19px; font-weight: 800; } .hold-top b b { font-size: inherit; } .hold-top > :last-child { flex: none; white-space: nowrap; }
+.track { position: relative; height: 8px; margin: 16px 0 10px; border-radius: 99px; background: linear-gradient(90deg, #F6C9CC, #EEF0F3 45%, #BFE6D5); }
+.track i { position: absolute; top: 50%; width: 18px; height: 18px; border: 3px solid #fff; border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 2px 6px rgba(16, 24, 40, .3); transition: left .4s; } .track .good { background: #17996B; } .track .poor { background: #D1334B; }
+.track u { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #7B8494; }
+.ends span { font-weight: 700; } .ends span:last-child { text-align: right; } .ends small { display: block; color: var(--ink-2); font-weight: 500; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .track i { transition: none; } }
+
+/* phones */
+@media (max-width: 760px) {
+  .page { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
+  .page h1 { font-size: 23px; } .head { margin-bottom: 12px; gap: 10px; }
+  .head > .btn[href="/app/orderblock"] { display: none; }
+  .hero { grid-template: "title dial" auto "clock dial" auto "sub press" auto / minmax(0, 1fr) auto; justify-items: start; column-gap: 14px; padding: 16px 18px; border-radius: 22px; text-align: left; }
+  .hero-title { grid-area: title; font-size: 16px; } .hero-clock { grid-area: clock; font-size: 34px; } .hero-sub { grid-area: sub; min-height: 0; font-size: 13px; }
+  .dial { grid-area: dial; width: 92px; height: 92px; margin: 0; padding: 6px; } .dial svg { width: 24px; height: 24px; }
+  .hero-press { grid-area: press; width: 92px; margin: 4px 0 0 !important; font-size: 11px; text-align: center; }
+  .hero-grid, .holds, .today, .fills { margin-bottom: 12px; } .hero-grid, .hero-side { gap: 12px; }
+  .brief .hero-side, .brief .fills { display: none; }
+  .stats { grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+  #tabs { display: flex; } #tabs button { flex: 1 0 auto; min-height: 40px; padding: 0 9px; }
+  .form { gap: 14px 10px; } .form label:has(select) { grid-column: 1 / -1; } .form label { align-content: end; }
+  .panel header .link { display: inline-flex; align-items: center; min-height: 40px; }
+}

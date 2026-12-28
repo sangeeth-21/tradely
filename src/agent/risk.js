@@ -17,14 +17,14 @@ const DEFAULTS = {
   max_trades: 10, // a day
   max_open: 5, // stocks held at the same time; the wallet is shared out between them
   max_losses: 2, // in a row, then no more today
-  min_rr: 1.5, // reward for each rupee of risk, after charges
+  min_rr: 0.2, // reward for each rupee of risk, after charges: low, because the user's own margins (1% / 3%) decide this
   max_cost_share: 0.25, // charges and slippage as a share of the money at risk
   exit_mode: 'percent', // stocks: sell at profit_pct or loss_pct from the entry price; 'plan': at the setup's own target or stop
-  profit_pct: 3,
-  loss_pct: 1.5,
+  profit_pct: 1,
+  loss_pct: 3,
 };
 /** What the Settings form accepts: [lowest, highest]. */
-const LIMITS = { min_strength: [50, 95], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_open: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
+const LIMITS = { min_strength: [50, 95], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_open: [1, 10], max_losses: [1, 5], min_rr: [0.1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
 const SLIPPAGE = { stock: 0.0003, option: 0.005 }; // on each side, on top of the spread
 const MAX_SPREAD = { stock: 0.0015, option: 0.015 };
 const MAX_QUOTE_AGE = 15000; // since we received it

@@ -337,6 +337,7 @@ class TradingAgent {
     const q = raw ? readQuote(raw, this.now()) : null;
     if (!q) {
       if (++k.quoteFailures === 6) this.store.event('FEED', `No price for ${t.label}. Its stop order at Zerodha still protects it; the profit margin cannot be checked until prices return.`);
+      if (book && minute >= FLAT_BY) await this.exit(t.id, 'EOD'); // a market order needs no price from us, and nothing may stay open
       return;
     }
     k.quoteFailures = 0;
@@ -828,7 +829,7 @@ class TradingAgent {
       if (failed.has('Orders accepted')) why.push('Two orders today bought nothing');
       if (have) return row0(r, price, qty, t, why);
       if (!qty && size(t, { ...s, cash: s.equity }).qty) why.push(`Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
-      else if (!qty) why.push(`Too expensive for your wallet: one share is ${rs(price)} and needs about ${rs(walletFor(t, cfg, s.day))}, you have ${rs(s.equity)}${cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` for up to ${cfg.max_open} stocks` : ''}`);
+      else if (!qty) why.push(`Too expensive: one share is ${rs(price)}, which needs a wallet of about ${rs(walletFor(t, cfg, s.day))}`);
       else {
         if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
         if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');

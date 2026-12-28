@@ -115,7 +115,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1 };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1, min_rr: 1.5 };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -609,7 +609,7 @@ test('cheapest first: many shares of a low price, and never one share that costs
   }
   const n = x.agent.nextBuys();
   assert.deepEqual([n.next.symbol, n.list.map(r => r.symbol)], ['TINY', ['TINY', 'LOW', 'MID', 'BIG']]);
-  assert.match(n.list[3].why.join(), /Too expensive for your wallet: one share is ₹300/);
+  assert.match(n.list[3].why.join(), /Too expensive: one share is ₹300/);
   x.radar.results.delete('TINY');
   assert.match(x.agent.nextBuys().why_none, /^3 rising stocks are over strength 65: 1 too expensive.*2 held now.*Each of up to 3 stocks gets about ₹167/);
   assert.throws(() => x.agent.updateSettings({ prefer: 'big' }), e => e.status === 400);
@@ -660,6 +660,23 @@ test('a sold stock is bought again the same day on a new signal, never while it 
   assert.deepEqual([x.held(), x.agent.account().lossesInRow, x.agent.store.trades().length], [[], 2, 3]);
   assert.throws(() => x.agent.updateSettings({ retrade: 'maybe' }), e => e.status === 400);
   assert.equal(x.agent.updateSettings({ retrade: 'false' }).settings.retrade, false);
+});
+
+test('1% profit and 3% loss: saved, bought, sold at +1%; and at 15:15 everything is sold even without a price', async t => {
+  const x = many(t, ['A', 'B'], { profit_pct: 1, loss_pct: 3, min_rr: 0.2 });
+  await x.step('10:00');
+  assert.deepEqual(x.held(), ['A', 'B']);
+  assert.deepEqual(x.agent.store.open().map(o => [o.stop, o.target]), [[97.05, 101.05], [97.05, 101.05]]);
+  x.setups = [];
+  x.prices.A = 101.2;
+  await x.step('10:02');
+  assert.deepEqual([x.held(), x.agent.history()[0].exit_reason], [['B'], 'TARGET']);
+  assert.ok(x.agent.history()[0].net > 0, 'still a profit after charges');
+  x.noPrice = 'NSE:B';
+  await x.step('15:14');
+  assert.deepEqual(x.held(), ['B']);
+  await x.step('15:15');
+  assert.deepEqual([x.held(), x.stops(), x.agent.history()[0].exit_reason], [[], [], 'EOD']);
 });
 
 test('after a restart with a stock held, the wallet still counts money added today', async t => {
@@ -720,7 +737,7 @@ test('next buy: the stock in line, and the reason for every strong stock that is
   let n = x.agent.nextBuys();
   assert.deepEqual([n.next.symbol, n.over, n.falling, n.waiting], ['CHEAP', 3, 1, []]);
   const why = s => n.list.find(r => r.symbol === s).why.join();
-  assert.match(why('DEAR'), /Too expensive for your wallet: one share is ₹1,800 and needs about ₹5,\d{3}, you have ₹499/);
+  assert.match(why('DEAR'), /Too expensive: one share is ₹1,800, which needs a wallet of about ₹5,\d{3}/);
   assert.deepEqual([why('CHEAP'), why('ALSO')], ['', '']);
   assert.match(why('WEAK'), /Strength 65 is not over 65/);
   assert.equal(n.list.some(r => r.symbol === 'DOWN'), false);

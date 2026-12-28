@@ -15,7 +15,7 @@ const DATA = path.join(process.cwd(), 'data');
 const DIR = path.join(DATA, 'backtest-cache', '5m');
 
 // the user's own margins: sell at +profit% or -loss% from the entry price
-const MARGINS = [[5, 3], [5, 1.5], [3, 1.5], [3, 1], [2, 1], [4, 2], [5, 2]].map(([profit_pct, loss_pct]) => ({ profit_pct, loss_pct }));
+const MARGINS = [[1, 3], [5, 3], [5, 1.5], [3, 1.5], [3, 1], [2, 1], [4, 2], [5, 2]].map(([profit_pct, loss_pct]) => ({ profit_pct, loss_pct }));
 
 if (!isMainThread) {
   const out = [];
@@ -57,7 +57,7 @@ async function main() {
   });
   const flip = Object.fromEntries(Object.entries(periods).map(([p, f]) => [p, brief(replayAccount(used.filter(f), undefined, { flip: true }))]));
   const { trades } = replayAccount(used);
-  const main = { ...margins[0], name: 'Strength over 65, sell at +5% or −3%' };
+  const main = { ...margins[0], name: 'Strength over 65, sell at +1% or −3%' };
   const small = brief(replayAccount(used, undefined, { start: 500 }));
   const split = key => Object.fromEntries([...new Set(trades.map(key))].sort().map(k => [k, (l => ({ n: l.length, net: Math.round(l.reduce((s, t) => s + t.net, 0)) }))(trades.filter(t => key(t) === k))]));
   let run = 0;

@@ -69,7 +69,7 @@ Then open **http://localhost:4600** in your browser.
 | `npm start` | Start the live service & dashboard (`node --env-file-if-exists=.env src/index.js`) |
 | `npm run dev` | Same as `npm start` for local development |
 | `npm run dry-run` | Print a single CLI summary of top setups & alerts and exit (`--dry-run`) |
-| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 199 tests) |
+| `npm test` | Run the test suite (`test/*.test.js`: engine, fixes, order-block backtest and rules, live path, OI build-up, feed health, rule trend, preview capture, radar engine and pages, the AI Trader's risk gate and its orders against a fake Zerodha, .env writes, Zerodha MCP, backtest cache, stock-list fallback, settings, live-feed connection, zone setups, site pages, request pacing, and the Day Trader's scanner, Time Machine and news, the Skills page, the public address, the login page, the Claude login and the database migration — 200 tests) |
 | `npm run backtest:ob` | Backtest order-block retests on 3-minute history (`--days 90`, `--offline`); a rerun fetches only the days after the cache ends; see [docs/ORDER_BLOCK_BACKTEST.md](docs/ORDER_BLOCK_BACKTEST.md) |
 | `npm run backtest:agent` | Test the AI Trader's rules on the candles `backtest:radar` saved |
 | `npm run backtest:radar` | Test the Board's strength score on past sessions (`-- --offline` uses only saved candles) |
@@ -132,7 +132,7 @@ Every finished 5-minute candle from 09:30 to 14:45, code buys rising NSE stocks 
 - **Your margins:** set “Sell in profit at” and “Sell in loss at” on Home or the AI Trader page. A stock is sold when its price has moved that far from the price paid (checked every 2 seconds). A pair that could never pass the risk limits is refused with the reason. `npm run backtest:agent` tests five pairs on past prices.
 - **Chat:** the green button on every page asks Claude about the trader (up to 60 messages a day). Claude can suggest new margins or switching the trader on or off, but only your click applies it. The chat cannot trade.
 - **Limits at the start:** the Zerodha wallet, 1% risk per trade, 2% a day, 5% a week, 10 trades a day, up to 5 stocks at the same time (the wallet is shared out between them, and all their stops together stay inside the daily limit), no leverage, nothing overnight.
-- **Past test:** over 52 sessions, cheapest first with +5% / −3% margins and up to 5 stocks at once turned ₹10,000 into ₹9,765 after charges (174 trades, 46% won), and ₹500 into ₹479. Strongest first ended a little higher. Futures positions and Claude's early exits are not part of that test.
+- **Past test:** over 52 sessions, cheapest first with +1% / −3% margins and up to 5 stocks at once turned ₹10,000 into ₹9,331 after charges (340 trades, 57% won), and ₹500 into ₹473. Strongest first ended a little higher. Futures positions and Claude's early exits are not part of that test.
 
 See [docs/REPOSITORY_AUDIT.md](docs/REPOSITORY_AUDIT.md) and [docs/SERVICE_MIGRATION_PLAN.md](docs/SERVICE_MIGRATION_PLAN.md).
 

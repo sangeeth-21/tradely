@@ -164,7 +164,7 @@ function createDashboardServer(appController) {
       const broker = appController.getBrokerClient().getStatus();
       res.set('Cache-Control', 'no-store');
       res.json({
-        ...buildHomeSummary(snap),
+        ...buildHomeSummary(snap, sym => appController.radar.results.get(sym)?.score),
         broker: { connected: broker.connected, name: broker.user?.userName || '', lastTickAt: broker.lastTickAt, error: broker.lastError },
         tape: appController.tapeProgress(),
         posts: appController.store.listNotes('setup', 3),

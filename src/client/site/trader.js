@@ -2,7 +2,7 @@
   'use strict';
   const { esc, inr, tone, day, api, page } = window.OB;
   const { px, chartUrl, seg, toast, store } = window.Radar;
-  const TABS = [['now', 'Overview'], ['history', 'Trade history'], ['log', 'Decisions'], ['test', 'Past test'], ['settings', 'Settings']];
+  const TABS = [['now', 'Overview'], ['history', 'History'], ['log', 'Decisions'], ['test', 'Past test'], ['settings', 'Settings']];
   let tab = TABS.some(t => `#${t[0]}` === location.hash) ? location.hash.slice(1) : 'now';
   let s = null;
   let shown = store.get('trader_rows', 25);
@@ -50,7 +50,7 @@
     ].filter(Boolean).join('');
     $('stats').innerHTML = [
       ['Total result', pl(Math.round((a.equity - a.capital) * 100) / 100)],
-      ['Win rate', t.win_rate === null ? '—' : `${t.win_rate}%`], ['Finished trades', t.closed], ['Charges paid', rs(t.charges)], ['Trades today', `${a.trades_today} of ${s.settings.max_trades}`],
+      ['Win rate', t.win_rate === null ? '—' : `${t.win_rate}%`], ['Finished trades', t.closed], ['Charges paid', rs(t.charges)],
     ].map(([k, v]) => `<div class="panel"><span class="muted">${k}</span><b>${v}</b></div>`).join('');
   }
 
@@ -74,9 +74,9 @@
       const m = s.market;
       const c = s.accounts;
       const [{ events }, n] = await Promise.all([api('/api/agent/log'), api('/api/agent/next')]);
-      const open = s.open.map(t => `<div class="kv"><span><a class="link" href="${chartUrl(t.symbol)}">${esc(t.label)}</a> · ${t.dir > 0 ? 'bought' : 'sold short'} ${inr(t.qty, 0)}</span><b>${pl(t.pnl)}</b><span>In at</span><b>${px(t.entry)}</b><span>Now</span><b>${px(t.last)}</b><span>Stop</span><b class="down">${px(t.stop)}</b><span>Target</span><b class="up">${px(t.target)}</b></div><p class="muted" style="margin:10px 0">Why: ${esc(t.why)}</p>`).join('');
-      return `${nextBuys(n)}<div class="trader2">
-        <section class="panel"><header><h2>Open positions${s.open.length ? ` (${s.open.length})` : ''}</h2>${s.open.length ? `<button class="btn small" id="closeAll">${s.open.length > 1 ? 'Close all now' : 'Close now'}</button>` : ''}</header>${open || '<div class="empty">Nothing open.</div>'}</section>
+      const open = s.open.map(t => `${window.TraderHero.holdCard(t)}<p class="muted" style="margin:6px 2px 14px;font-size:12px">Why: ${esc(t.why)}</p>`).join('');
+      const held = `<section class="panel" style="margin-bottom:16px"><header><h2>Open positions${s.open.length ? ` (${s.open.length})` : ''}</h2>${s.open.length ? `<button class="btn small" id="closeAll">${s.open.length > 1 ? 'Close all now' : 'Close now'}</button>` : ''}</header>${open || '<div class="empty">Nothing open.</div>'}</section>`;
+      return `${s.open.length ? held : ''}${nextBuys(n)}${s.open.length ? '' : held}<div class="trader2">
         <section class="panel"><header><h2>Market</h2><b class="${m.open ? 'up' : ''}">${m.open ? 'Open' : 'Closed'}</b></header>${kv([
           [m.open ? 'Closes' : 'Opens', full(m.next)], ['In', esc(m.countdown)], ['Trading hours', `${m.hours} IST`], ['New trades', m.entries], ['Everything closed by', m.flat_by], m.holidays[0] && ['Next holiday', day(m.holidays[0])],
         ])}</section>
@@ -182,7 +182,7 @@
     load(true);
   };
   seg($('tabs'), tab, go);
-  window.TraderHero.mount($('hero'), { onChange: () => load(true) });
+  window.TraderHero.mount($('hero'), { brief: true, onChange: () => load(true) });
   $('stop').addEventListener('click', () => act(() => api('/api/agent/stop', 'POST', { on: !s.killed }), s.killed ? 'Emergency stop released.' : 'Stopped. No new trades will open.'));
   $('view').addEventListener('click', ev => {
     const { id } = ev.target;

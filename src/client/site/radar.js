@@ -20,7 +20,6 @@
     if (r.oi && r.oi.label !== 'OI flat') add(r.oi.label === 'Long buildup' || r.oi.label === 'Short covering' ? 'g' : 'r', r.oi.label, `Futures open interest ${pct(r.oi.oi_chg)}`);
     if (r.rvol >= 1.5) add('', `Vol ${r.rvol.toFixed(1)}×`, 'Volume against the same time on earlier days');
     for (const [k, v] of Object.entries(r.mtf || {})) if (v?.align) add(v.align > 0 ? 'g' : 'r', `${k} ${v.align > 0 ? '✓' : '✗'}`, `The ${k} chart ${v.align > 0 ? 'agrees' : 'disagrees'}`);
-    if (r.htf_confluence?.length) add('a', 'Bigger zone', `The zone overlaps a ${r.htf_confluence.join(' and ')} order block`);
     return out.join('');
   }
 

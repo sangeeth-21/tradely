@@ -38,10 +38,9 @@
     if (mcx) return '';
     const o = offers?.stocks[r.symbol];
     const a = show === 'alerts' && data.alerts[r.symbol];
-    const picking = show === 'low' || show === 'alerts';
     const buy = !o ? '' : !o.why.length && o.qty
       ? `<button type="button" class="btn small main" data-buy="${esc(r.symbol)}" ${offers.waiting.length || buying.has(r.symbol) ? 'disabled' : ''}>${buying.has(r.symbol) ? 'Buying…' : `Buy ${inr(o.qty, 0)} for ${rs(o.cost)}`}</button>`
-      : picking ? `<span>${esc(o.why.join('. '))}</span>` : '';
+      : `<span>${esc(o.why.join('. '))}</span>`;
     return a || buy ? `<div class="buy-row">${a ? `<span><b>${time(a.t)}</b> ${esc(a.title)}</span>` : ''}${buy}</div>` : '';
   }
 
@@ -72,7 +71,8 @@
       return;
     }
     const about = { low: `Stocks up to ${rs(offers?.low ?? 100)} a share, ${offers ? 'one stock’s part of your wallet' : 'cheapest first'}.`, alerts: 'Stocks with a market alert today.' }[show];
-    $('buyNote').innerHTML = about ? `<div class="banner"><span>${about} ${!offers ? '' : offers.waiting.length ? `<b>You cannot buy now:</b> ${esc(offers.waiting.join('. '))}.` : 'Only rising stocks can be bought. Your profit and loss margins apply.'}</span></div>` : '';
+    const can = !offers ? '' : offers.waiting.length ? `<b>You cannot buy now:</b> ${esc(offers.waiting.join('. '))}.` : '<b>Buy sends a real order at once.</b> Only rising stocks can be bought. Your profit and loss margins apply.';
+    $('buyNote').innerHTML = about || can ? `<div class="banner"><span>${about || ''} ${can}</span></div>` : '';
     $('idx').innerHTML = data.indices.map(r => `<a class="panel ${side(r)}" href="${chartUrl(r.symbol)}"><span class="line"><b class="big">${esc(r.name)}</b><b class="num">${px(r.ltp)}</b><span class="num ${tone(r.change_pct)}">${pct(r.change_pct)}</span></span>
       <span class="line"><b class="bias ${side(r) === 'bull' ? 'up' : side(r) ? 'down' : 'muted'}">${esc(r.bias)}${r.score ? ` ${r.score}` : ''}</b>${tags(r)}<span class="muted">${r.zone ? `Zone <b class="num">${px(r.zone.bottom)}–${px(r.zone.top)}</b>` : `Support <b class="num">${px(r.support)}</b> · Resistance <b class="num">${px(r.resistance)}</b>`}</span></span></a>`).join('');
     const names = [...new Set([...data.bullish, ...data.bearish].map(r => r.sector))].sort();
@@ -94,8 +94,6 @@
     const buy = ev.target.closest('[data-buy]');
     if (buy) {
       const sym = buy.dataset.buy;
-      const o = offers.stocks[sym];
-      if (!confirm(`Buy ${o.qty} ${sym} for about ${rs(o.cost)} with real money?\n\nIt is sold by itself at about ${rs(o.target)} in profit or ${rs(o.stop)} in loss, and by 15:15 at the latest.`)) return;
       buying.add(sym);
       render();
       try {

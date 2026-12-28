@@ -47,10 +47,13 @@ const FTT_PAGE = `<!doctype html>
 <meta name="color-scheme" content="light">
 <title>FTT Signals</title>
 <link rel="icon" href="/static/site/ftt.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/ftt-180.png">
+<link rel="manifest" href="/ftt.webmanifest">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FTT Signals">
-<meta name="theme-color" content="#FF8A00">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#EEF0F3">
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <link rel="stylesheet" href="/static/site/ftt.css">
 <script defer src="/vendor/lightweight-charts.js"></script>

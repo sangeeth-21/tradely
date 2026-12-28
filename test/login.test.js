@@ -146,6 +146,9 @@ test('added to a phone’s home screen it opens as an app, before and after the 
   const m = await (await get('/manifest.webmanifest')).json();
   assert.deepEqual([m.display, m.scope, m.start_url], ['standalone', '/', '/']);
   for (const i of m.icons) assert.equal((await get(i.src)).status, 200, i.src);
+  const f = await (await get('/ftt.webmanifest')).json();
+  assert.deepEqual([f.display, f.start_url], ['standalone', '/FTT']);
+  for (const src of [...f.icons.map(i => i.src), '/ftt-180.png']) assert.equal((await get(src)).status, 200, src);
   assert.equal((await get('/nav-rail.js')).status, 401, 'nothing else opens');
   for (const html of [await login.text(), renderPage({ title: 'x' }), fs.readFileSync(path.join(PUBLIC_DIR, 'settings.html'), 'utf8')]) {
     assert.match(html, /rel="manifest"/);

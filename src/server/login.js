@@ -17,7 +17,7 @@ const DAYS = 14;
 const WAIT_MS = 15 * 60000;
 const PER_VISITOR = 5; // wrong passwords in WAIT_MS
 const IN_ALL = 200; // from everyone together, so many addresses cannot share the guessing
-const OPEN = /^\/(login|api\/login|api\/health|vendor\/fonts\.css|vendor\/fonts\/.*|favicon\.svg|favicon\.ico|apple-touch-icon\.png|manifest\.webmanifest|app-(192|512)\.png)$/;
+const OPEN = /^\/(login|api\/login|api\/health|vendor\/fonts\.css|vendor\/fonts\/.*|favicon\.svg|favicon\.ico|apple-touch-icon\.png|manifest\.webmanifest|app-(192|512)\.png|ftt\.webmanifest|ftt-(180|192|512)\.png)$/;
 
 const sha = v => crypto.createHash('sha256').update(String(v)).digest();
 const same = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));

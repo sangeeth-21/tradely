@@ -1,0 +1,14 @@
+{
+  "id": "/FTT",
+  "name": "FTT Signals",
+  "short_name": "FTT Signals",
+  "start_url": "/FTT",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#EEF0F3",
+  "theme_color": "#EEF0F3",
+  "icons": [
+    { "src": "/ftt-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/ftt-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

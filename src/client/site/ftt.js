@@ -23,29 +23,38 @@
   let logKey = '';
 
   const VIEWS = {
-    trade: ['Trade', '<path d="M4 19h16M7 15V9m5 6V5m5 10v-4"/>'], trades: ['Bot trades', '<path d="M7 20V6m0 0L3.500 9.500M7 6l3.500 3.500M17 4v14m0 0l-3.500-3.500M17 18l3.500-3.500"/>'],
-    strategies: ['Strategies', '<path d="M5 12l5 5L20 6"/>'], claude: ['Ask Claude', '<path d="M4 5h16v11H10l-5 4v-4H4z"/>'], help: ['Help', '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.4-1 .8-1 1.700M12 17v.1"/>'],
+    trade: ['Trade', '<path d="M4 19h16M7 15V9m5 6V5m5 10v-4"/>'], trades: ['Bot trades', '<path d="M7 20V6m0 0L3.500 9.500M7 6l3.500 3.500M17 4v14m0 0l-3.500-3.500M17 18l3.500-3.500"/>', 'Trades'],
+    strategies: ['Strategies', '<path d="M4 6h16M4 12h10M4 18h13"/>', 'Rules'], claude: ['Ask Claude', '<path d="M4 5h16v11H10l-5 4v-4H4z"/>', 'Claude'], help: ['Help', '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.4-1 .8-1 1.700M12 17v.1"/>'],
   };
   const line = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   page.innerHTML = `
-    <aside class="menu" id="menu"><div class="brand"><span>${icon(1)}${icon(-1)}</span><h1>FTT Signals</h1></div>
-      <nav aria-label="FTT menu">${Object.entries(VIEWS).map(([v, [t, d]]) => `<a href="#/${v}" id="to-${v}">${line(d)}${t}</a>`).join('')}<a class="other" href="/">${line('<path d="M7 7h13l-4-4M17 17H4l4 4"/>')}Switch to Tradely</a></nav><p>Practice only. No money and no link to a trading platform.</p></aside>
-    <div class="shade" id="shade" hidden></div>
+    <aside class="menu"><div class="brand"><img src="/static/site/ftt.svg" width="30" height="30" alt=""><b>FTT Signals</b></div>
+      <nav aria-label="FTT menu"><span class="group">Bitcoin</span>${Object.entries(VIEWS).map(([v, [t, d, short]]) => `<a href="#/${v}" id="to-${v}">${line(d)}<span>${t}</span><span class="short">${short || t}</span></a>`).join('')}<span class="group">Other site</span><a class="other" href="/">${line('<path d="M7 7h13l-4-4M17 17H4l4 4"/>')}<span>Tradely</span></a></nav>
+      <p>Practice only. No money and no link to a trading platform.</p></aside>
     <div class="body">
     <nav class="switch-site" aria-label="Choose a site"><a href="/">Tradely</a><a href="/FTT" aria-current="page">FTT Signals</a></nav>
-    <header class="bar"><button type="button" class="burger" id="burger" aria-controls="menu" aria-expanded="false">${line('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>Menu</span></button><h2 id="where">Trade</h2>
-      <b class="price" id="price">–</b><div><small>India time</small><b id="clock">–</b></div></header>
+    <header class="head"><div><h1 id="where">Bitcoin signals</h1><p class="soft" id="date"></p></div><button type="button" class="btn" id="sound"></button></header>
+    <p class="live" id="live">Connecting…</p>
     <div id="notice" role="status"></div>
     <div class="pane" id="trade">
-      <section class="call" id="now"><div class="top"><span class="arrow" id="arrow">${icon(0)}</span><div><small id="sub">Bitcoin, 5 minutes</small><b id="title" aria-live="polite">Loading…</b><span id="hint"></span></div></div>
-        <div><div class="when"><div><small id="buyT">Next buy time</small><b id="buy">–</b></div><div><small id="countT">Decides in</small><b id="count">–</b></div><div><small>End time</small><b id="end">–</b></div></div><div class="prog"><i id="prog"></i></div></div>
-        <div class="scales" id="meter"><div class="zone" role="img" aria-label="How close the bot is to a trade"><i></i><i></i><i></i><u id="here" style="left:50%"></u></div><div class="scale"><span>Buy Down</span><span id="push"></span><span>Buy Up</span></div></div></section>
-      <div class="desk"><section class="chart card"><header><h2>Bitcoin, 1-minute candles</h2><button type="button" class="sound" id="sound"></button></header><div id="chart" role="img" aria-label="Bitcoin 1-minute candles with the bot's trades"></div></section>
-        <section class="card"><header><h2>Bot trades</h2></header><div id="score"></div><div class="mini" id="lately"><p class="empty">Loading…</p></div><a class="link" href="#/trades">See all trades</a></section></div>
+      <section class="today" id="score" aria-label="Today"></section>
+      <div class="hero-grid">
+        <section class="hero" id="now" aria-label="Prediction"><p class="title" id="title" aria-live="polite">Loading…</p><p class="count" id="count" role="timer" aria-live="off">-:--</p><p class="sub"><span id="countT"></span><b id="hint"></b></p>
+          <div class="dial" id="dial"><div id="arrow">${icon(0)}</div></div><p class="rate" id="rate"></p></section>
+        <div class="col">
+          <section class="card glow"><header><h2 id="which">Next trade</h2><span class="tag">Practice</span></header>
+            <div class="times"><div><small id="buyT">Buy time</small><b id="buy">–</b></div><div><small>End time</small><b id="end">–</b></div></div>
+            <div class="zone" role="img" aria-label="How close the bot is to a trade"><i></i><i></i><i></i><u id="here" style="left:50%"></u></div><div class="scale"><span>Buy Down</span><b id="push"></b><span>Buy Up</span></div>
+            <p class="soft" id="rule"></p></section>
+          <section class="card"><header><h2>Bitcoin price</h2><span class="soft">Binance</span></header><p class="sum"><b id="price">–</b><span id="change"></span></p><div class="cells"><div><small>High, 1 hour</small><b id="high">–</b></div><div><small>Low, 1 hour</small><b id="low">–</b></div><div><small>Bought at</small><b id="entry">–</b></div></div></section>
+        </div>
+      </div>
+      <section class="card chart"><header><h2>Live candles, 1 minute</h2></header><div id="chart" role="img" aria-label="Bitcoin 1-minute candles with the bot's trades"></div></section>
+      <section class="card"><header><h2>Bot trades</h2><a class="link" href="#/trades">All trades</a></header><div class="fills" id="lately"><p class="empty">Loading…</p></div></section>
     </div>
-    <section class="pane card" id="trades"><header><h2>Every bot trade</h2></header><div id="rows"><p class="empty">Loading…</p></div><button type="button" class="more" id="more" hidden>Show older</button></section>
+    <section class="pane card" id="trades"><div class="fills" id="rows"><p class="empty">Loading…</p></div><button type="button" class="btn" id="more" hidden>Show older</button></section>
     <section class="pane card" id="strategies"><p class="empty">Loading…</p></section>
-    <section class="pane card" id="claude"><header><h2>Ask Claude</h2></header><p class="soft">Claude reads the candles and every strategy, then gives its own view. It does not change the bot's trades.</p><div id="answer"></div><button type="button" class="ask" id="ask">Ask Claude</button></section>
+    <section class="pane card" id="claude"><p class="soft">Claude reads the candles and every strategy, then gives its own view. It does not change the bot's trades.</p><div id="answer"></div><button type="button" class="btn main" id="ask">Ask Claude</button></section>
     <div class="pane two" id="help"><section class="card"><header><h2>How to use it</h2></header><ol class="steps">
         <li><b>Wait</b><span>The bot decides at the start of every minute. The marker shows how close it is to a trade.</span></li>
         <li><b>Buy Up or Buy Down</b><span>You have 20 seconds to follow it.</span></li>
@@ -76,24 +85,34 @@
     if (!data) return;
     const t = Date.now() + skew;
     const r = read(t);
-    $('now').className = `call ${r.g ? cls(r.dir) : r.ready ? 'ready' : ''} ${r.open ? 'open' : ''}`;
-    $('arrow').className = `arrow ${cls(r.dir)}`;
+    $('now').className = `hero ${cls(r.dir)} ${r.open ? 'open' : ''}`;
     put($('arrow'), icon(r.dir));
-    set('sub', r.dir ? `Bitcoin, 5 minutes, ${r.g?.confidence || data.rate}% confidence` : 'Bitcoin, 5 minutes');
+    $('dial').style.setProperty('--done', Math.max(0, Math.min(1, r.part)));
     set('title', r.title);
+    set('count', left(r.count));
+    set('countT', r.g ? 'until it ends' : 'until the next decision');
     set('hint', r.hint);
+    set('rate', r.dir ? `${r.g?.confidence || data.rate}% confidence` : 'No trade');
+    set('which', r.g ? 'This trade' : 'Next trade');
+    set('rule', r.g ? 'No new trade starts until this one ends, wherever the marker is.' : 'When the marker is inside a coloured end as the minute ends, the bot buys.');
     set('buyT', r.g ? 'Buy time' : 'Next buy time');
     set('buy', clock(r.buy));
     set('end', clock(r.end));
-    set('countT', r.g ? 'Ends in' : 'Decides in');
-    set('count', left(r.count));
-    $('prog').style.width = `${Math.max(0, Math.min(100, r.part * 100))}%`;
     const p = data.push ?? 0;
     $('here').style.left = `${Math.max(2, Math.min(98, 50 + 30 * p))}%`; // the outer fifths are trades
     set('push', data.push === null ? '' : Math.abs(p) < 0.1 ? 'No side leads' : Math.abs(p) >= 1 ? `${word(Math.sign(p))} now` : `${Math.round(Math.abs(p) * 100)}% of the way to ${word(Math.sign(p))}`);
-    $('meter').hidden = Boolean(r.g);
     set('price', price(data.price));
-    set('clock', clock(t));
+    const hour = data.candles.slice(-60);
+    if (hour.length && data.price) {
+      const by = data.price - hour[0][1];
+      put($('change'), `<b class="${by > 0 ? 'win' : by < 0 ? 'loss' : ''}">${by < 0 ? '−' : '+'}${price(Math.abs(by))}</b> in the last hour`);
+      set('high', price(Math.max(...hour.map(c => c[2]))));
+      set('low', price(Math.min(...hour.map(c => c[3]))));
+    }
+    set('entry', r.g ? price(r.g.entry) : '–');
+    $('live').classList.toggle('ok', Boolean(data.price));
+    set('live', data.price ? `Live · ${clock(t)}` : `Waiting for prices · ${clock(t)}`);
+    set('date', new Date(t).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' }));
     if (where === 'trade') drawChart(r);
     if (where === 'strategies') drawRules();
     const a = data.claude;
@@ -108,40 +127,30 @@
 
   // ---- menu
   let where = 'trade';
-  function menu(open) {
-    $('menu').classList.toggle('out', open);
-    $('shade').hidden = !open;
-    $('burger').setAttribute('aria-expanded', String(open));
-  }
   function go() {
     const v = location.hash.slice(2);
     where = VIEWS[v] ? v : 'trade';
     document.querySelectorAll('.pane').forEach(x => { x.hidden = x.id !== where; });
     for (const k of Object.keys(VIEWS)) $(`to-${k}`).toggleAttribute('aria-current', k === where);
-    set('where', VIEWS[where][0]);
-    menu(false);
+    set('where', where === 'trade' ? 'Bitcoin signals' : VIEWS[where][0]);
     scrollTo(0, 0);
     draw();
   }
   addEventListener('hashchange', go);
-  $('burger').addEventListener('click', () => menu(!$('menu').classList.contains('out')));
-  $('shade').addEventListener('click', () => menu(false));
-  $('menu').addEventListener('click', ev => { if (ev.target.closest('a')) menu(false); });
-  addEventListener('keydown', ev => { if (ev.key === 'Escape') menu(false); });
 
   // ---- candles and the bot's trades on them
   const IST = 19800; // the chart prints UTC, so times are moved to India's
-  const C = { 1: '#0A7D45', '-1': '#D3122A' };
+  const C = { 1: '#17996B', '-1': '#E11D48' };
   let ui = null;
   function drawChart(r) {
     if (!data.candles.length) return;
     if (!ui) {
       const LC = window.LightweightCharts;
       const chart = LC.createChart($('chart'), {
-        autoSize: true, handleScroll: false, handleScale: false, layout: { background: { type: 'solid', color: '#FFFFFF' }, textColor: '#6F5D49', fontFamily: '"Inter Tight", system-ui, sans-serif' },
-        grid: { vertLines: { visible: false }, horzLines: { color: '#F3E6D5' } }, rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 } }, timeScale: { borderColor: '#F3E6D5', timeVisible: true, secondsVisible: false, rightOffset: 4 },
+        autoSize: true, handleScroll: false, handleScale: false, layout: { background: { type: 'solid', color: '#FFFFFF' }, textColor: '#646E80', fontFamily: 'Figtree, system-ui, sans-serif' },
+        grid: { vertLines: { visible: false }, horzLines: { color: '#EEF0F3' } }, rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 } }, timeScale: { borderColor: '#E1E5EB', timeVisible: true, secondsVisible: false, rightOffset: 4 },
       });
-      const series = chart.addCandlestickSeries({ borderVisible: false, upColor: C[1], wickUpColor: C[1], downColor: C[-1], wickDownColor: C[-1], priceLineColor: '#261A0D',
+      const series = chart.addCandlestickSeries({ borderVisible: false, upColor: C[1], wickUpColor: C[1], downColor: C[-1], wickDownColor: C[-1], priceLineColor: '#0B0D12',
         autoscaleInfoProvider: base => { // keep the price of the running trade in view
           const b = base();
           for (const l of (b && ui?.lines) || []) b.priceRange = { minValue: Math.min(b.priceRange.minValue, l.price), maxValue: Math.max(b.priceRange.maxValue, l.price) };
@@ -169,13 +178,17 @@
   // ---- the log
   const RES = { WIN: ['✓ Right', 'win'], LOSS: ['✗ Wrong', 'loss'], TIE: ['Same price', ''], VOID: ['No price', ''] };
   function drawLog(l) {
-    const say = x => (x.right === null ? 'None yet' : `${x.won} of ${x.won + x.lost}`);
-    const res = g => { const [text, tone] = g.result ? RES[g.result] || RES.VOID : ['Running', '']; return `<b class="${tone}">${text}</b>`; };
-    put($('score'), `<div class="stats"><div><small>Right today</small><b>${say(l.today)}</b></div><div><small>Right in all</small><b>${say(l.all)}</b></div><div><small>Hit rate</small><b>${l.all.right === null ? '–' : `${l.all.right}%`}</b></div></div>`);
     const none = '<div class="empty">No trade yet. The first one appears here by itself.</div>';
-    put($('lately'), rows.slice(0, 6).map(g => `<div><span class="${cls(g.dir)}">${icon(g.dir)}</span><span><b>${word(g.dir)}</b> <small>${clock(g.at)}</small></span>${res(g)}</div>`).join('') || none);
-    const cell = (h, v) => `<span role="cell" data-h="${h}">${v}</span>`;
-    put($('rows'), rows.length ? `<div class="table" role="table" aria-label="Bot trades"><div class="hd" role="row">${['Date', 'Trade', 'Buy time', 'End time', 'Entry price', 'Exit price', 'Result'].map(h => `<span role="columnheader">${h}</span>`).join('')}</div>${rows.map(g => `<div role="row">${cell('Date', date(g.at))}${cell('Trade', `<b class="tag ${cls(g.dir)}">${icon(g.dir)}${word(g.dir)}</b>`)}${cell('Buy time', clock(g.at))}${cell('End time', clock(g.due))}${cell('Entry price', price(g.entry))}${cell('Exit price', price(g.exit))}${cell('Result', res(g))}</div>`).join('')}</div>` : none);
+    const d = l.today;
+    const n = d.won + d.lost;
+    const box = (c, k, v, note) => `<div class="${c}"><span>${k}</span><b>${v}</b><small>${note}</small></div>`;
+    put($('score'), box(n ? (d.right >= l.test.break_even ? 'net good' : 'net poor') : 'net', 'Today’s hit rate', n ? `${d.right}%` : '–', `${l.test.break_even}% needed to break even`) + box('', 'Trades today', n, 'finished') + box('', 'Right', `<span class="win">${d.won}</span>`, 'today') + box('', 'Wrong', `<span class="${d.lost ? 'loss' : ''}">${d.lost}</span>`, 'today') + box('', 'All days', l.all.right === null ? '–' : `${l.all.right}%`, `${l.all.won} of ${l.all.won + l.all.lost} right`));
+    const item = g => {
+      const [text, tone] = g.result ? RES[g.result] || RES.VOID : ['Running', ''];
+      return `<div class="fill"><span class="pill ${cls(g.dir)}">${icon(g.dir)}${word(g.dir)}</span><span><b>${clock(g.at)} to ${clock(g.due)}</b><small>${date(g.at)}</small></span><span><b>${price(g.entry)}</b><small>${g.exit ? `ended at ${price(g.exit)}` : 'bought'}</small></span><b class="${tone}">${text}</b></div>`;
+    };
+    put($('lately'), rows.slice(0, 5).map(item).join('') || none);
+    put($('rows'), rows.map(item).join('') || none);
     $('more').hidden = !more;
     test = l.test;
     const day = iso => window.OB.day(iso);
@@ -190,7 +203,7 @@
     if (!test) return;
     const row = (name, how, r, now, best) => `<div><span><b>${name}</b>${now === undefined ? '' : ` <span class="${cls(now)}">${now ? `says ${word(now)} now` : ''}</span>`}</span><b>${r.right}%</b><div class="track"><i class="${best ? 'best' : ''}" style="width:${(r.right - 40) * 5}%"></i><u style="left:${(test.break_even - 40) * 5}%"></u></div><p>${how} ${r.guesses.toLocaleString('en-IN')} trades.</p></div>`;
     const list = test.rows.filter(r => test.rules[r.rule] && r.guesses > 100).sort((a, b) => b.right - a.right);
-    put($('strategies'), `<header><h2>How often each strategy was right</h2></header><p class="soft">The line marks the ${test.break_even}% needed to break even. All were tested on the same months.</p><div class="rules">${row('The bot: all strategies combined', 'Weighs every strategy together and trades only when they add up to a clear lead.', test.signal, undefined, true)}${list.map(r => row(esc(test.rules[r.rule].name), esc(test.rules[r.rule].how), r, data.votes?.[r.rule])).join('')}${row('Coin flip', 'A random guess, for comparison.', test.rows.find(r => r.rule === 'coin'))}</div>`);
+    put($('strategies'), `<header><h2>How often each was right</h2></header><p class="soft">The line marks the ${test.break_even}% needed to break even. All were tested on the same months.</p><div class="rules">${row('The bot: all strategies combined', 'Weighs every strategy together and trades only when they add up to a clear lead.', test.signal, undefined, true)}${list.map(r => row(esc(test.rules[r.rule].name), esc(test.rules[r.rule].how), r, data.votes?.[r.rule])).join('')}${row('Coin flip', 'A random guess, for comparison.', test.rows.find(r => r.rule === 'coin'))}</div>`);
   }
   async function loadLog() {
     const l = await api('/api/ftt/log');

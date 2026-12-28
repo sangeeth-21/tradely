@@ -9,6 +9,7 @@ const { charges, r2 } = require('./fees');
 const DEFAULTS = {
   buy_rule: 'strength', // buy the strongest rising stock over min_strength; 'claude': Claude picks one setup or none
   min_strength: 65,
+  prefer: 'cheap', // of the stocks over min_strength: the lowest price first, in many shares; 'strong': the highest strength first
   risk_pct: 1, // of equity, per trade
   daily_loss_pct: 2,
   weekly_loss_pct: 5,
@@ -62,7 +63,7 @@ function marginExample(cfg, day, equity = 10000) {
 /**
  * t: { kind: stock|option, dir, entry, stop, target, lot }. equity and cash in rupees.
  * The largest quantity whose full loss at the stop fits the budget and whose price fits one share of the wallet
- * (equity / max_open; a single unit may cost more, if the cash is there), or 0.
+ * (equity / max_open), or 0. With prefer 'strong' a single unit may cost more than that share, if the cash is there.
  */
 function size(t, { equity, cash, cfg, day }) {
   const budget = (equity * cfg.risk_pct) / 100;
@@ -70,7 +71,7 @@ function size(t, { equity, cash, cfg, day }) {
   const perUnit = Math.abs(t.entry - t.stop);
   if (!(perUnit > 0) || !(t.entry > 0)) return { qty: 0, budget };
   const unit = t.entry * (1 + SLIPPAGE[t.kind]) * 1.002; // no leverage; room for the charges
-  const affordable = Math.min(cash, Math.max(equity / (cfg.max_open || 1), unit * lot)) / unit;
+  const affordable = Math.min(cash, Math.max(equity / (cfg.max_open || 1), cfg.prefer === 'strong' ? unit * lot : 0)) / unit;
   let lots = Math.max(0, Math.floor(Math.min(budget / perUnit, affordable) / lot));
   while (lots > 0 && outcome(t.kind, t.dir, lots * lot, t.entry, t.stop, t.target, day).loss > budget) lots--;
   return { qty: lots * lot, budget };
@@ -132,7 +133,7 @@ function evaluate(t, s, quote) {
 /** The smallest wallet that can buy one share of t within the risk budget. */
 function walletFor(t, cfg, day) {
   const { loss } = outcome(t.kind, t.dir, 1, t.entry, t.stop, t.target, day);
-  return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, t.entry * (1 + SLIPPAGE[t.kind]) * 1.002));
+  return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, t.entry * (1 + SLIPPAGE[t.kind]) * 1.002 * (cfg.prefer === 'strong' ? 1 : cfg.max_open)));
 }
 
 module.exports = { walletFor, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

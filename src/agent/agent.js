@@ -509,7 +509,8 @@ class TradingAgent {
         }
       }
     }
-    return out.sort((a, b) => b.score - a.score);
+    const cheap = settings.buy_rule === 'strength' && settings.prefer === 'cheap';
+    return out.sort((a, b) => (cheap ? a.entry - b.entry : 0) || b.score - a.score);
   }
 
   /** An index setup as one bought option: its stop and target follow from the option's delta. */
@@ -543,7 +544,7 @@ class TradingAgent {
     if (!passed.length) return;
     if (strength) {
       let failed = 0;
-      for (const { t } of passed) { // the strongest first, until the stocks, the money or a limit is used up
+      for (const { t } of passed) { // first in line first, until the stocks, the money or a limit is used up
         if (this.pending().length || failed === 3) return;
         if (!evaluate(t, this.riskState(), null).approved) continue; // the buys before it changed what still fits
         if (!(await this.enter(t))) failed++;
@@ -777,6 +778,7 @@ class TradingAgent {
     const stocks = [...this.radar.results.values()].filter(r => r.kind === 'stock' && r.score > 0);
     const rising = stocks.filter(r => r.bias === 'bullish').sort((a, b) => b.score - a.score);
     const over = rising.filter(r => r.score > cfg.min_strength);
+    if (cfg.prefer === 'cheap') over.sort((a, b) => a.ltp - b.ltp || b.score - a.score);
     const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
     const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
     const waiting = [
@@ -802,7 +804,7 @@ class TradingAgent {
       if (failed.has('Orders accepted')) why.push('Two orders today bought nothing');
       if (have) return row0(r, price, qty, t, why);
       if (!qty && size(t, { ...s, cash: s.equity }).qty) why.push(`Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
-      else if (!qty) why.push(`Too expensive for your wallet: one share is ${rs(price)} and needs about ${rs(walletFor(t, cfg, s.day))}, you have ${rs(s.equity)}`);
+      else if (!qty) why.push(`Too expensive for your wallet: one share is ${rs(price)} and needs about ${rs(walletFor(t, cfg, s.day))}, you have ${rs(s.equity)}${cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` for up to ${cfg.max_open} stocks` : ''}`);
       else {
         if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
         if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');
@@ -811,7 +813,7 @@ class TradingAgent {
       return row0(r, price, qty, t, why);
     };
     const list = [...over.slice(0, 25), ...rising.filter(r => r.score <= cfg.min_strength).slice(0, 5)].map(row);
-    return { rule: cfg.buy_rule, min: cfg.min_strength, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: cfg.max_open, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
+    return { rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: cfg.max_open, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
   }
 
   history() {
@@ -956,6 +958,10 @@ class TradingAgent {
     if ('buy_rule' in body) {
       if (!['strength', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule or Claude');
       next.buy_rule = body.buy_rule;
+    }
+    if ('prefer' in body) {
+      if (!['cheap', 'strong'].includes(body.prefer)) throw bad('Choose the cheapest or the strongest first');
+      next.prefer = body.prefer;
     }
     const merged = { ...this.settings, ...next };
     if (merged.exit_mode === 'percent' && ['exit_mode', 'profit_pct', 'loss_pct', 'min_rr', 'max_cost_share'].some(k => k in next && next[k] !== this.settings[k])) {

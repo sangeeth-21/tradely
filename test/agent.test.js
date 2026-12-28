@@ -115,7 +115,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', max_open: 1 };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', max_open: 1 };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -143,7 +143,7 @@ test('charges match Zerodha’s calculator, as the base repository recorded them
 test('size: the loss at the stop, charges and slippage included, never passes the budget; no leverage', () => {
   for (const [entry, stop] of [[100, 99], [1000, 985], [250, 251.5], [3500, 3450]]) {
     const t = { kind: 'stock', dir: entry > stop ? 1 : -1, entry, stop, target: entry + (entry - stop) * 2, lot: 1 };
-    const { qty } = size(t, { equity: 10000, cash: 10000, cfg: DEFAULTS, day: '2026-12-24' });
+    const { qty } = size(t, { equity: 10000, cash: 10000, cfg: { ...DEFAULTS, prefer: 'strong' }, day: '2026-12-24' });
     assert.ok(qty > 0 && qty * entry <= 10000);
     assert.ok(outcome('stock', t.dir, qty, entry, stop, t.target, '2026-12-24').loss <= 100);
   }
@@ -592,6 +592,25 @@ test('several stocks at once: the wallet is shared out, each has its own stop, a
   assert.deepEqual(x.held(), ['C', 'D']);
   await x.step('15:16');
   assert.deepEqual([x.held(), x.stops(), Object.values(x.z.by)], [[], [], [0, 0, 0, 0]]);
+});
+
+test('cheapest first: many shares of a low price, and never one share that costs more than its part of the wallet', async t => {
+  const x = many(t, ['BIG', 'MID', 'LOW'], { prefer: 'cheap', max_open: 3 });
+  Object.assign(x, { wallet: 500 });
+  x.agent.base = 500;
+  x.prices = { BIG: 300, MID: 90, LOW: 20 };
+  x.setups.forEach(s => Object.assign(s, { entry: x.prices[s.symbol], reference: x.prices[s.symbol] }));
+  x.setups.sort((a, b) => a.entry - b.entry); // as findTrades does
+  await x.step('10:00');
+  assert.deepEqual(x.agent.store.open().map(o => [o.symbol, o.qty]).sort(), [['LOW', 7], ['MID', 1]]);
+  for (const [symbol, ltp, score] of [['BIG', 300, 99], ['MID', 90, 80], ['LOW', 20, 70], ['TINY', 10, 66]]) {
+    x.radar.results.set(symbol, { kind: 'stock', symbol, name: symbol, ltp, score, bias: 'bullish', atr: ltp / 100, change_pct: 1, rvol: 1, mtf: {} });
+    x.svc.state.stocksBySymbol.set(symbol, { symbol, ltp });
+  }
+  const n = x.agent.nextBuys();
+  assert.deepEqual([n.next.symbol, n.list.map(r => r.symbol)], ['TINY', ['TINY', 'LOW', 'MID', 'BIG']]);
+  assert.match(n.list[3].why.join(), /Too expensive for your wallet: one share is ₹300/);
+  assert.throws(() => x.agent.updateSettings({ prefer: 'big' }), e => e.status === 400);
 });
 
 test('after a restart with a stock held, the wallet still counts money added today', async t => {

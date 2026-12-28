@@ -78,9 +78,9 @@ function netPnl(dir, qty, entry, exit, day) {
   return { net: r2(sell - buy - cost), cost: r2(cost + (entry + exit) * slip * qty) };
 }
 
-/** The account: up to max_open stocks at once, each with its share of the wallet, the daily and weekly limits, strongest setup first. */
+/** The account: up to max_open stocks at once, each with its share of the wallet, the daily and weekly limits, the cheapest or the strongest setup first (cfg.prefer). */
 function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } = {}) {
-  const list = [...setups].sort((a, b) => a.t - b.t || b.score - a.score || a.symbol.localeCompare(b.symbol));
+  const list = [...setups].sort((a, b) => a.t - b.t || (cfg.prefer === 'cheap' ? a.entry - b.entry : 0) || b.score - a.score || a.symbol.localeCompare(b.symbol));
   let equity = start;
   let peak = equity;
   let drawdown = 0;

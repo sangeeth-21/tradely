@@ -12,7 +12,7 @@ const DEFAULTS = {
   risk_pct: 1, // of equity, per trade
   daily_loss_pct: 2,
   weekly_loss_pct: 5,
-  max_trades: 2, // a day
+  max_trades: 10, // a day
   max_losses: 2, // in a row, then no more today
   min_rr: 1.5, // reward for each rupee of risk, after charges
   max_cost_share: 0.25, // charges and slippage as a share of the money at risk

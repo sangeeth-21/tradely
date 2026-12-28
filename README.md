@@ -131,7 +131,7 @@ Every finished 5-minute candle from 09:30 to 14:45, code buys the strongest risi
 - **No approvals:** while switched on it starts by itself at 09:30 on each trading day. Zerodha ends its login every morning; if nobody has logged in by 08:30, one alert says so.
 - **Your margins:** set “Sell in profit at” and “Sell in loss at” on Home or the AI Trader page. A stock is sold when its price has moved that far from the price paid (checked every 2 seconds). A pair that could never pass the risk limits is refused with the reason. `npm run backtest:agent` tests five pairs on past prices.
 - **Chat:** the green button on every page asks Claude about the trader (up to 60 messages a day). Claude can suggest new margins or switching the trader on or off, but only your click applies it. The chat cannot trade.
-- **Limits at the start:** the Zerodha wallet, 1% risk per trade, 2% a day, 5% a week, 2 trades a day, one position at a time, no leverage, nothing overnight.
+- **Limits at the start:** the Zerodha wallet, 1% risk per trade, 2% a day, 5% a week, 10 trades a day, one position at a time, no leverage, nothing overnight.
 - **Past test:** over 52 sessions the strength rule with +5% / −3% margins turned ₹10,000 into ₹9,925 after charges (58 trades, 39.7% won). Other margins lost more. Futures positions and Claude's early exits are not part of that test.
 
 See [docs/REPOSITORY_AUDIT.md](docs/REPOSITORY_AUDIT.md) and [docs/SERVICE_MIGRATION_PLAN.md](docs/SERVICE_MIGRATION_PLAN.md).

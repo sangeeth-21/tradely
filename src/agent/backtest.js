@@ -5,7 +5,7 @@
  * entry is the NEXT candle's open, risk.js sizes it, and every charge and slippage is taken off.
  * A candle that touches both stop and target counts as a stop. Claude's choice is not part of the replay.
  */
-const { findSignals, minuteOf, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
+const { findSignals, findStrong, minuteOf, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
 const { size, outcome, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
 
 const START = 10000; // rupees every past test starts with
@@ -42,9 +42,12 @@ function replayStock(symbol, candles, opts) {
     for (let k = 0; k < bars.length - 1; k++) {
       const close = minuteOf(bars[k].t) + 5;
       if (close < FIRST_ENTRY || close > LAST_ENTRY) continue;
-      for (const s of findSignals({ symbol, kind: 'stock', candles: [...past, ...bars.slice(0, k + 1)] }, opts)) {
+      const sd = { symbol, kind: 'stock', candles: [...past, ...bars.slice(0, k + 1)] };
+      const strong = opts?.strength ? findStrong(sd, opts.strength) : null;
+      for (const s of [...findSignals(sd, opts), ...(strong ? [strong] : [])]) {
         const once = `${s.strategy}${s.score >= 60}`; // a weak setup must not use up the day of a strong one
-        if (seen.has(once)) continue;
+        const again = s.strategy === 'strength' && seen.has(once); // live, a stock that stays strong stays in line
+        if (seen.has(once) && !again) continue;
         const entry = bars[k + 1].o;
         const risk = Math.abs(s.reference - s.stop);
         if (s.dir * (entry - s.stop) <= 0 || s.dir * (s.target - entry) <= 0 || s.dir * (entry - s.reference) > 0.3 * risk) continue;
@@ -55,7 +58,7 @@ function replayStock(symbol, candles, opts) {
           return { stop: x.stop, target: x.target, exit: follow(s.dir, entry, x.stop, x.target, rest) };
         });
         out.push({
-          symbol, day: dayStr(bars[k].t), t: bars[k + 1].t, strategy: s.strategy, score: s.score, dir: s.dir, entry, stop: s.stop, target: s.target,
+          again, symbol, day: dayStr(bars[k].t), t: bars[k + 1].t, strategy: s.strategy, score: s.score, dir: s.dir, entry, stop: s.stop, target: s.target,
           exit: follow(s.dir, entry, s.stop, s.target, rest),
           margins,
           flipped: follow(-s.dir, entry, 2 * entry - s.stop, 2 * entry - s.target, rest),
@@ -76,9 +79,9 @@ function netPnl(dir, qty, entry, exit, day) {
 }
 
 /** The account: one position at a time, the daily and weekly limits, strongest setup first. */
-function replayAccount(setups, cfg = DEFAULTS, { flip = false } = {}) {
+function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } = {}) {
   const list = [...setups].sort((a, b) => a.t - b.t || b.score - a.score || a.symbol.localeCompare(b.symbol));
-  let equity = START;
+  let equity = start;
   let peak = equity;
   let drawdown = 0;
   let day = null;
@@ -86,19 +89,21 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false } = {}) {
   let d;
   let w;
   let busyUntil = 0;
+  let traded; // one trade a day in a stock
   const trades = [];
   for (const [i, s] of list.entries()) {
     if (s.day !== day) {
       day = s.day;
       d = { n: 0, losses: 0, pnl: 0, start: equity };
       busyUntil = 0;
+      traded = new Set();
     }
     const wk = Math.floor((Date.parse(s.day) / 86400000 + 3) / 7);
     if (wk !== week) {
       week = wk;
       w = { pnl: 0, start: equity };
     }
-    if (s.t <= busyUntil || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
+    if (traded.has(s.symbol) || s.t <= busyUntil || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
     const reverse = flip && (Math.imul(i + 1, 2654435761) >>> 31) === 1;
     const t = reverse ? { dir: -s.dir, stop: 2 * s.entry - s.stop, target: 2 * s.entry - s.target, exit: s.flipped } : s;
     const x = { kind: 'stock', dir: t.dir, entry: s.entry, stop: t.stop, target: t.target, lot: 1 };
@@ -109,6 +114,7 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false } = {}) {
     if (-d.pnl + o.loss > (d.start * cfg.daily_loss_pct) / 100 || -w.pnl + o.loss > (w.start * cfg.weekly_loss_pct) / 100) continue;
     const { net, cost } = netPnl(t.dir, qty, s.entry, t.exit.price, day);
     equity = r2(equity + net);
+    traded.add(s.symbol);
     d.n++;
     d.pnl += net;
     w.pnl += net;
@@ -126,6 +132,7 @@ function everySetup(setups, cfg = DEFAULTS) {
   const r = [];
   let gross = 0;
   for (const s of setups) {
+    if (s.again) continue;
     const { qty } = size({ kind: 'stock', dir: s.dir, entry: s.entry, stop: s.stop, target: s.target }, { equity: START, cash: START, cfg, day: s.day });
     if (!qty) continue;
     const risk = Math.abs(s.entry - s.stop) * qty;

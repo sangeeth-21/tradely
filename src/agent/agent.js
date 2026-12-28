@@ -12,8 +12,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
-const { findSignals, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { evaluate, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
+const { findSignals, findStrong, strongBuy, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
+const { evaluate, walletFor, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
 const { KiteConnect } = require('../zerodha/kite-connect');
 const { ZerodhaBroker, readQuote, result, toTick, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
@@ -223,8 +223,14 @@ class TradingAgent {
     return {
       ...a, cfg: this.settings, day: c.day, minute: c.minute, marketOpen: c.open, live: this.live(), enabled: this.settings.enabled && !this.blocked, killed: this.settings.killed,
       firstEntry: FIRST_ENTRY, lastEntry: LAST_ENTRY, openPositions: a.open.length, busySymbols: new Set([...a.open, ...a.today].map(t => t.symbol)),
-      usedSignals: new Set(a.today.map(t => t.signal_id)), now: this.now(),
+      usedSignals: new Set(a.today.map(t => t.signal_id)), failed: this.failedToday(c.day), now: this.now(),
     };
+  }
+
+  /** Entry orders today that bought nothing, by instrument: after two, the stock is left alone for the day. */
+  failedToday(day) {
+    const rows = this.store.all(`SELECT key, COUNT(*) AS n FROM agent_orders WHERE purpose = 'ENTRY' AND status = 'CANCELLED' AND at >= ? GROUP BY key`, Date.parse(`${day}T00:00:00+05:30`));
+    return new Map(rows.map(r => [r.key, r.n]));
   }
 
   // ------------------------------------------------------------------ open positions
@@ -472,6 +478,11 @@ class TradingAgent {
     for (const sd of inputs.filter(Boolean)) {
       const candles = sd.candles.filter(c => c.t < bar);
       if (!candles.length || candles[candles.length - 1].t !== bar - 300) continue; // no candle for this moment: the tape is late
+      if (settings.buy_rule === 'strength') { // futures positions count here, as in the strength the pages show
+        const strong = findStrong({ ...sd, candles }, settings.min_strength);
+        if (strong) out.push(strong);
+        continue;
+      }
       for (const sig of findSignals({ ...sd, candles, oi: 0, oi_base: 0 })) {
         sig.oi = radar.results.get(sd.symbol)?.oi?.label || null;
         if (sd.kind === 'stock') out.push({ ...sig, kind: 'stock', entry: sig.reference, lot: 1, key: `NSE:${sd.symbol}`, label: sd.symbol });
@@ -510,9 +521,16 @@ class TradingAgent {
       if (r.approved) passed.push({ t, r });
     }
     const time = new Date(this.now()).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-    this.activity = `Checked at ${time}: ${found.length} setup${found.length === 1 ? '' : 's'}, ${passed.length} within the limits`;
+    const strength = this.settings.buy_rule === 'strength';
+    this.activity = `Checked at ${time}: ${found.length} ${strength ? `rising stock${found.length === 1 ? '' : 's'} over strength ${this.settings.min_strength}` : `setup${found.length === 1 ? '' : 's'}`}, ${passed.length} within the limits`;
     this.changed();
     if (!passed.length) return;
+    if (strength) {
+      for (const { t } of passed.slice(0, 3)) { // the strongest first; the next one only when nothing was ordered or bought
+        if ((await this.enter(t)) || this.store.open().length || this.pending().length) return;
+      }
+      return;
+    }
     const list = passed.slice(0, MAX_SENT);
     const d = await this.consult('ENTRY', s, list);
     if (!d?.output) return;
@@ -665,12 +683,13 @@ class TradingAgent {
     const signal = JSON.parse(saved.signal);
     const { risk } = JSON.parse(saved.result);
     const d = this.store.all(`SELECT id, output FROM agent_decisions WHERE kind = 'ENTRY' AND output IS NOT NULL AND at <= ? ORDER BY id DESC LIMIT 1`, row.at)[0];
-    const said = d ? JSON.parse(d.output) : {};
+    const byRule = signal.strategy === 'strength'; // Claude had no part in this one
+    const said = byRule ? { reason: `${signal.reasons[0]}, over your minimum` } : d ? JSON.parse(d.output) : {};
     const t = withMargins(signal, this.settings, o.price); // the margins count from the price really paid
     const tick = await this.broker.tick(t.symbol).catch(() => 0.05);
     const [stop, target] = [t.stop, t.target].map(p => toTick(p, tick, t.dir));
     const tradeId = this.store.insert('agent_trades', {
-      signal_id: t.id, risk_id: row.risk_id, decision_id: d?.id ?? null, symbol: t.symbol, kind: t.kind, key: t.key, label: t.label, strategy: t.strategy, version: t.version, dir: t.dir, qty: o.filled, entry: o.price,
+      signal_id: t.id, risk_id: row.risk_id, decision_id: byRule ? null : d?.id ?? null, symbol: t.symbol, kind: t.kind, key: t.key, label: t.label, strategy: t.strategy, version: t.version, dir: t.dir, qty: o.filled, entry: o.price,
       stop, target, risk: risk ?? 0, day: getISTParts(new Date(row.at)).dateStr, opened_at: row.at, status: 'OPEN', last: o.price, last_at: this.now(), why: said.reason ?? null, confidence: said.confidence ?? null,
     });
     this.store.update('agent_orders', row.id, { status: o.filled < row.qty ? 'PARTIAL' : 'FILLED', filled: o.filled, price: o.price, trade_id: tradeId });
@@ -729,6 +748,46 @@ class TradingAgent {
   orders(limit = 30) {
     return this.store.all(`SELECT o.id, o.at, o.side, o.purpose, o.filled AS qty, o.price, t.symbol, t.label, t.dir, CASE WHEN o.purpose = 'ENTRY' THEN NULL ELSE t.net END AS net
       FROM agent_orders o JOIN agent_trades t ON t.id = o.trade_id WHERE o.filled > 0 ORDER BY o.id DESC LIMIT ?`, limit);
+  }
+
+  /** What the trader would buy next, and for every strong stock why it does not buy it. Uses the strength the pages show. */
+  nextBuys() {
+    const s = this.riskState();
+    s.cash = s.equity; // the next buy comes after an open position is sold
+    const { cfg } = s;
+    const stocks = [...this.radar.results.values()].filter(r => r.kind === 'stock' && r.score > 0);
+    const rising = stocks.filter(r => r.bias === 'bullish').sort((a, b) => b.score - a.score);
+    const over = rising.filter(r => r.score > cfg.min_strength);
+    const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
+    const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
+    const waiting = [
+      this.blocked, !this.blocked && !cfg.enabled && 'The AI Trader is switched off', cfg.killed && 'The emergency stop is on',
+      !s.live && 'Zerodha is not logged in', s.live && !this.ordersAllowed && 'Zerodha does not take orders yet: the developer login is missing',
+      !s.marketOpen ? 'The market is closed' : s.minute < FIRST_ENTRY ? 'Buying starts at 09:30' : s.minute > LAST_ENTRY && 'No new buys after 14:45',
+      s.openPositions > 0 && `It holds ${s.open.map(t => t.label).join(', ')} and keeps one stock at a time`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
+      s.tradesToday >= cfg.max_trades && `Today’s ${cfg.max_trades} trades are used up`, s.lossesInRow >= cfg.max_losses && `It stops after ${cfg.max_losses} losses in a row`,
+      -s.dayPnl >= dayLimit && s.dayPnl < 0 && 'The daily loss limit is reached', -s.weekPnl >= weekLimit && s.weekPnl < 0 && 'The weekly loss limit is reached',
+    ].filter(Boolean);
+    const rs = v => `₹${Math.round(v).toLocaleString('en-IN')}`;
+    const row = r => {
+      const price = this.radar.price(r.symbol)?.ltp || r.ltp;
+      const t = withMargins(strongBuy(r, r, price, 0), cfg);
+      const { qty, checks } = evaluate(t, s, null);
+      const failed = new Set(checks.filter(c => !c.ok).map(c => c.name));
+      const why = [];
+      if (r.score <= cfg.min_strength) why.push(`Strength ${r.score} is not over ${cfg.min_strength}`);
+      if (s.busySymbols.has(r.symbol)) why.push('Already traded today');
+      if (failed.has('Orders accepted')) why.push('Two orders today bought nothing');
+      if (!qty) why.push(`Too expensive for your wallet: one share is ${rs(price)} and needs about ${rs(walletFor(t, cfg, s.day))}, you have ${rs(s.equity)}`);
+      else {
+        if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
+        if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');
+        if ((failed.has('Daily loss limit') || failed.has('Weekly loss limit')) && !waiting.length) why.push('A loss here would pass your loss limit');
+      }
+      return { symbol: r.symbol, name: r.name, price, score: r.score, change_pct: r.change_pct, qty, cost: r2(qty * price), stop: t.stop, target: t.target, why };
+    };
+    const list = [...over.slice(0, 25), ...rising.filter(r => r.score <= cfg.min_strength).slice(0, 5)].map(row);
+    return { rule: cfg.buy_rule, min: cfg.min_strength, wallet: s.equity, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
   }
 
   history() {
@@ -862,13 +921,17 @@ class TradingAgent {
     for (const [k, [lo, hi]] of Object.entries({ ...LIMITS, min_confidence: [0, 100] })) {
       if (!(k in body)) continue;
       const n = body[k] === '' || body[k] === null ? NaN : Number(body[k]);
-      const whole = ['max_trades', 'max_losses', 'min_confidence'].includes(k);
+      const whole = ['max_trades', 'max_losses', 'min_confidence', 'min_strength'].includes(k);
       if (!Number.isFinite(n) || n < lo || n > hi || (whole && !Number.isInteger(n))) throw bad(`${k.replace(/_/g, ' ')} must be ${whole ? 'a whole number ' : ''}between ${lo} and ${hi}`);
       next[k] = n;
     }
     if ('exit_mode' in body) {
       if (!['percent', 'plan'].includes(body.exit_mode)) throw bad('Choose your own margins or the setup\'s own exits');
       next.exit_mode = body.exit_mode;
+    }
+    if ('buy_rule' in body) {
+      if (!['strength', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule or Claude');
+      next.buy_rule = body.buy_rule;
     }
     const merged = { ...this.settings, ...next };
     if (merged.exit_mode === 'percent' && ['exit_mode', 'profit_pct', 'loss_pct', 'min_rr', 'max_cost_share'].some(k => k in next && next[k] !== this.settings[k])) {

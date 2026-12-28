@@ -7,6 +7,8 @@
 const { charges, r2 } = require('./fees');
 
 const DEFAULTS = {
+  buy_rule: 'strength', // buy the strongest rising stock over min_strength; 'claude': Claude picks one setup or none
+  min_strength: 65,
   risk_pct: 1, // of equity, per trade
   daily_loss_pct: 2,
   weekly_loss_pct: 5,
@@ -19,7 +21,7 @@ const DEFAULTS = {
   loss_pct: 1.5,
 };
 /** What the Settings form accepts: [lowest, highest]. */
-const LIMITS = { risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
+const LIMITS = { min_strength: [50, 95], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_losses: [1, 5], min_rr: [1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
 const SLIPPAGE = { stock: 0.0003, option: 0.005 }; // on each side, on top of the spread
 const MAX_SPREAD = { stock: 0.0015, option: 0.015 };
 const MAX_QUOTE_AGE = 15000; // since we received it
@@ -66,7 +68,7 @@ function size(t, { equity, cash, cfg, day }) {
   const perUnit = Math.abs(t.entry - t.stop);
   if (!(perUnit > 0) || !(t.entry > 0)) return { qty: 0, budget };
   const affordable = cash / (t.entry * (1 + SLIPPAGE[t.kind]) * 1.002); // no leverage; room for the charges
-  let lots = Math.floor(Math.min(budget / perUnit, affordable) / lot);
+  let lots = Math.max(0, Math.floor(Math.min(budget / perUnit, affordable) / lot));
   while (lots > 0 && outcome(t.kind, t.dir, lots * lot, t.entry, t.stop, t.target, day).loss > budget) lots--;
   return { qty: lots * lot, budget };
 }
@@ -89,6 +91,9 @@ function evaluate(t, s, quote) {
   check('Losses in a row', s.lossesInRow < cfg.max_losses, `${s.lossesInRow} of ${cfg.max_losses}`);
   check('One position at a time', s.openPositions === 0, `${s.openPositions} open`);
   check('Not a repeat', !s.usedSignals.has(t.id) && !s.busySymbols.has(t.symbol), 'One trade per symbol a day');
+
+  const tries = s.failed?.get(t.key) || 0;
+  check('Orders accepted', tries < 2, `${tries} orders today bought nothing`);
 
   let { entry } = t;
   if (quote) {
@@ -121,4 +126,10 @@ function evaluate(t, s, quote) {
   return { approved: checks.every(c => c.ok), qty, entry, risk: o.loss, reward: o.gain, rr, checks };
 }
 
-module.exports = { DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };
+/** The smallest wallet that can buy one share of t within the risk budget. */
+function walletFor(t, cfg, day) {
+  const { loss } = outcome(t.kind, t.dir, 1, t.entry, t.stop, t.target, day);
+  return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, t.entry * (1 + SLIPPAGE[t.kind]) * 1.002));
+}
+
+module.exports = { walletFor, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

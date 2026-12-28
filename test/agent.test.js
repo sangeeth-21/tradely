@@ -112,7 +112,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan' };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude' };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -144,6 +144,7 @@ test('size: the loss at the stop, charges and slippage included, never passes th
     assert.ok(qty > 0 && qty * entry <= 10000);
     assert.ok(outcome('stock', t.dir, qty, entry, stop, t.target, '2026-12-24').loss <= 100);
   }
+  assert.equal(size({ kind: 'stock', dir: 1, entry: 100, stop: 97, target: 105 }, { equity: 500, cash: -400, cfg: DEFAULTS, day: '2026-12-24' }).qty, 0);
   const option = { kind: 'option', dir: 1, entry: 120, stop: 95, target: 180, lot: 65 };
   assert.equal(size(option, { equity: 10000, cash: 10000, cfg: DEFAULTS, day: '2026-12-24' }).qty, 0, 'one NIFTY lot risks far more than ₹100');
 });
@@ -533,6 +534,56 @@ test('Zerodha developer: a whole trade goes that way only, and the test order bu
   assert.ok(!JSON.stringify(x.agent.status()).match(/secret|access_token/i));
 });
 
+test('strength rule: buys the strongest rising stock that fits, without asking Claude, who then watches it', async t => {
+  const x = rig(t);
+  x.agent.updateSettings({ buy_rule: 'strength', exit_mode: 'percent', profit_pct: 5, loss_pct: 3 });
+  const strong = (symbol, more) => setup({ id: `${symbol}-strength-1`, symbol, key: `NSE:${symbol}`, label: symbol, strategy: 'strength', reasons: ['Rising with strength 90'], ...more });
+  x.setups = [strong('BIG', { entry: 50000, reference: 50000, score: 99 }), strong('TCS', { score: 90 }), strong('INFY', { score: 80 })];
+  x.answer = new Error('Claude is down');
+  await x.step('10:00');
+  const [open] = x.agent.store.open();
+  assert.deepEqual([open.symbol, x.asked, open.decision_id, open.why], ['TCS', 0, null, 'Rising with strength 90, over your minimum']);
+  assert.ok(open.risk <= 100 && x.z.sent[1].order_type === 'SL-M');
+  x.answer = { entry_id: null, confidence: 80, reason: 'Turned', exit_ids: [open.id], market_view: 'Down' };
+  await x.step('10:20');
+  await x.step('10:21');
+  assert.equal(x.agent.history()[0].exit_reason, 'CLAUDE');
+  const y = rig(t); // orders that buy nothing are not repeated all day
+  y.agent.updateSettings({ buy_rule: 'strength' });
+  y.setups = [strong('TCS')];
+  y.z.refuse = () => true;
+  for (const time of ['10:00', '10:05', '10:10', '10:15']) await y.step(time);
+  assert.equal(y.z.sent.length, 2);
+  assert.match(JSON.stringify(y.agent.log().checks[0].result.checks), /2 orders today bought nothing/);
+  for (const bad of [{ min_strength: 20 }, { min_strength: 65.5 }, { buy_rule: 'all' }]) assert.throws(() => y.agent.updateSettings(bad), e => e.status === 400);
+});
+
+test('next buy: the stock in line, and the reason for every strong stock that is not bought', async t => {
+  const x = rig(t);
+  x.wallet = x.agent.base = 499.4;
+  x.agent.updateSettings({ buy_rule: 'strength', exit_mode: 'percent', profit_pct: 5, loss_pct: 3 });
+  const add = (symbol, ltp, score, bias = 'bullish') => {
+    x.radar.results.set(symbol, { kind: 'stock', symbol, name: symbol, ltp, score, bias, atr: ltp / 100, change_pct: 1, rvol: 1, mtf: {} });
+    x.svc.state.stocksBySymbol.set(symbol, { symbol, ltp });
+  };
+  add('DEAR', 1800, 90); add('CHEAP', 55, 80); add('ALSO', 20, 70); add('WEAK', 20, 65); add('DOWN', 20, 99, 'bearish');
+  x.time = at('10:00');
+  let n = x.agent.nextBuys();
+  assert.deepEqual([n.next.symbol, n.over, n.falling, n.waiting], ['CHEAP', 3, 1, []]);
+  const why = s => n.list.find(r => r.symbol === s).why.join();
+  assert.match(why('DEAR'), /Too expensive for your wallet: one share is ₹1,800 and needs about ₹5,\d{3}, you have ₹499/);
+  assert.deepEqual([why('CHEAP'), why('ALSO')], ['', '']);
+  assert.match(why('WEAK'), /Strength 65 is not over 65/);
+  assert.equal(n.list.some(r => r.symbol === 'DOWN'), false);
+  x.agent.settings.enabled = false;
+  x.agent.ordersAllowed = false;
+  x.time = at('08:00');
+  n = x.agent.nextBuys();
+  assert.match(n.waiting.join(), /switched off.*developer login is missing.*market is closed/);
+  await x.step('08:00');
+  assert.equal(x.z.sent.length, 0, 'looking never buys');
+});
+
 test('signals use finished candles only: later candles never change one', () => {
   const start = at('09:15') / 1000;
   const days = [-13, -10, -9, -8, -7, -6, -3, -2, -1, 0].map(d => start + d * 86400);
@@ -615,7 +666,7 @@ test('AI Trader page and its routes', async t => {
     const r = await fetch(`${base}${back}?action=login&type=login&status=success&request_token=abc12345&state=s1`, { redirect: 'manual' });
     assert.deepEqual([r.status, r.headers.get('location'), got], [303, '/app/settings?kite=done#kiteSection', { request_token: 'abc12345', state: 's1' }], back);
   }
-  for (const u of ['status', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
+  for (const u of ['status', 'next', 'history', 'log', 'backtest', 'chat']) assert.equal((await fetch(`${base}/api/agent/${u}`)).status, 200, u);
   assert.match(await (await fetch(`${base}/api/agent/history.csv`)).text(), /TCS/);
   for (const bad of [{ risk_pct: 5 }, { max_trades: 1.5 }, { model: 'gpt' }, { model: 'toString' }]) assert.equal((await post('/api/agent/settings', bad)).status, 400, JSON.stringify(bad));
   assert.equal((await (await post('/api/agent/settings', { risk_pct: 0.5 })).json()).settings.risk_pct, 0.5);

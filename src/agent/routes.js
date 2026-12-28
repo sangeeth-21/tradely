@@ -11,6 +11,7 @@ function mountAgent(app, agent) {
     }
   };
   app.get('/api/agent/status', wrap(() => agent.status()));
+  app.get('/api/agent/next', wrap(() => agent.nextBuys()));
   app.get('/api/agent/history', wrap(() => ({ trades: agent.history() })));
   app.get('/api/agent/log', wrap(() => agent.log()));
   app.get('/api/agent/backtest', wrap(() => agent.backtest()));

@@ -7,6 +7,7 @@
  *             radar reading the same side at strength 60 or more. Stop at the middle of the range (india-trader-skill's rule), target 2R.
  *   zone:     price is inside a strong order block with both higher timeframes agreeing. Stop beyond the
  *             block, target at the next liquidity.
+ *   strength: a rising stock whose strength is over the user's minimum on the last finished candle. Buys only.
  */
 const { analyze, round } = require('../radar/analysis');
 const { underlyingPlan } = require('../radar/plan');
@@ -66,4 +67,24 @@ function findSignals(sd, { minScore = 60 } = {}) {
   return out;
 }
 
-module.exports = { findSignals, minuteOf, VERSION, FIRST_ENTRY, LAST_ENTRY };
+/** An analysed stock as a buy, whatever its strength. The exits are the user's margins; the ATR ones serve exit_mode 'plan'. */
+function strongBuy(sd, r, price, t) {
+  const step = 2 * (r.atr || price * 0.005);
+  return {
+    id: `${sd.symbol}-strength-${t}`, symbol: sd.symbol, name: sd.name, sector: sd.sector, kind: 'stock', strategy: 'strength', version: VERSION, timeframe: '5m',
+    dir: 1, candle_t: t, reference: price, entry: price, stop: round(price - step), target: round(price + 2 * step), lot: 1, key: `NSE:${sd.symbol}`, label: sd.symbol, score: r.score, bias: r.bias,
+    change_pct: r.change_pct, rvol: r.rvol, atr: r.atr, m15: r.mtf['15m']?.align || 0, h1: r.mtf['1h']?.align || 0, oi: r.oi?.label || null, reasons: [`Rising with strength ${r.score}`], invalidation: 'Its stop',
+  };
+}
+
+/** The strength rule on finished candles: a buy, or null. */
+function findStrong(sd, min) {
+  const last = sd.candles[sd.candles.length - 1];
+  if (!last || sd.kind !== 'stock') return null;
+  const closeMinute = minuteOf(last.t) + 5;
+  if (closeMinute < FIRST_ENTRY || closeMinute > LAST_ENTRY) return null;
+  const r = analyze({ ...sd, ltp: last.c });
+  return r && r.bias === 'bullish' && r.score > min ? strongBuy(sd, r, last.c, last.t) : null;
+}
+
+module.exports = { findSignals, findStrong, strongBuy, minuteOf, VERSION, FIRST_ENTRY, LAST_ENTRY };

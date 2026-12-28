@@ -123,3 +123,13 @@ tr.why td { padding-top: 0 !important; white-space: normal !important; text-alig
 #others .kick { margin: 18px 0 6px; } #others .kick + p { margin-bottom: 8px; font-size: 13px; }
 #skillFind { min-height: 42px; padding: 0 16px; border: 1px solid var(--hair); border-radius: 99px; background: var(--raised); color: var(--ink); font: 500 13px var(--f-ui); }
 .banner.good { border-color: color-mix(in srgb, var(--bull) 40%, transparent); background: color-mix(in srgb, var(--bull) 8%, var(--panel)); }
+
+/* Next buy: on a phone the reason goes under the stock, so it is never cut off */
+@media (max-width: 700px) {
+  table.nextbuy thead { display: none; }
+  table.nextbuy, table.nextbuy tbody { display: block; }
+  table.nextbuy tr { display: grid; grid-template-columns: 1fr auto auto auto; gap: 2px 14px; padding: 10px 6px; border-bottom: 1px solid rgba(20, 22, 28, 0.1); }
+  table.nextbuy td { padding: 0; border: 0; background: none !important; }
+  table.nextbuy tr.rec { background: #fdf3e7; }
+  table.nextbuy td:last-child { grid-column: 1 / -1; min-width: 0 !important; }
+}

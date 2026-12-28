@@ -12,7 +12,7 @@
   const rs = v => (v === null || v === undefined ? '—' : `${v < 0 ? '−' : ''}₹${inr(Math.abs(v), 2)}`);
   const pl = v => `<span class="${tone(v)}">${v > 0 ? '+' : ''}${rs(v)}</span>`;
   const WHY = { TARGET: 'Target hit', STOP: 'Stop hit', EOD: 'Closed at 15:15', CLAUDE: 'Claude closed it', MANUAL: 'Closed by you', LATE: 'Closed by Zerodha', OUTSIDE: 'Closed in Kite' };
-  const RULE = { breakout: 'Opening breakout', zone: 'Order-block zone' };
+  const RULE = { breakout: 'Opening breakout', zone: 'Order-block zone', strength: 'Strength' };
 
   page.innerHTML = `<div class="head"><div><h1>AI Trader <span class="tag g" style="vertical-align:middle">Real money</span></h1><p class="muted" id="activity">Loading…</p></div>
       <div class="tools"><button class="btn" id="stop"></button></div></div>
@@ -56,13 +56,26 @@
 
   const kv = rows => `<div class="kv">${rows.filter(Boolean).map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join('')}</div>`;
 
+  /** The next stock in line, and the reason for every strong one that is not bought. */
+  function nextBuys(n) {
+    const x = n.next;
+    const reasons = r => (r.why.length ? r.why.map(esc).join('. ') : r === x || r.symbol === x?.symbol ? '<b class="up">Next in line</b>' : 'Fits. A stronger stock goes first');
+    const rule = n.rule === 'strength' ? `Buys the strongest rising stock over strength ${n.min} that fits your limits. Checked every 5 minutes.` : 'Claude picks from breakout and zone setups, or none. The strength rule is off in Settings below.';
+    return `<section class="panel" style="margin-bottom:16px"><header><h2>Next buy</h2><span class="muted" style="font-size:12px">${n.updated ? `Strength at ${when(n.updated)}` : 'Strength is loading'}</span></header>
+      ${x && n.rule === 'strength' ? `<p style="font-size:17px"><a class="link" href="${chartUrl(x.symbol)}"><b>${esc(x.symbol)}</b></a> · strength <b>${x.score}</b> · ${inr(x.qty, 0)} share${x.qty === 1 ? '' : 's'} at ${px(x.price)} = ${rs(x.cost)}</p><p class="muted">Sells at <span class="up">${px(x.target)}</span> in profit or <span class="down">${px(x.stop)}</span> in loss.</p>` : `<p><b>${n.rule === 'strength' ? 'No stock to buy now.' : 'Claude decides at the next check.'}</b></p>`}
+      ${n.waiting.length ? `<p style="margin-top:8px"><b>Not buying now:</b> ${n.waiting.map(esc).join('. ')}.</p>` : ''}
+      <p class="note">${rule}</p>
+      ${n.list.length ? `<div class="scroll" style="margin-top:10px"><table class="t nextbuy"><thead><tr><th>Stock</th><th>Strength</th><th>Price</th><th>Today</th><th class="l">Why it is not bought</th></tr></thead><tbody>${n.list.map(r => `<tr class="${r.symbol === x?.symbol ? 'rec' : ''}"><td><a href="${chartUrl(r.symbol)}"><b>${esc(r.symbol)}</b></a></td><td>${r.score}</td><td>${px(r.price)}</td><td class="${tone(r.change_pct)}">${r.change_pct > 0 ? '+' : ''}${inr(r.change_pct, 2)}%</td><td class="l" style="white-space:normal;min-width:230px">${reasons(r)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No rising stock right now.</div>'}
+      ${n.falling ? `<p class="note">${n.falling} more ${n.falling === 1 ? 'stock is' : 'stocks are'} over ${n.min} but falling. The trader buys rising stocks only.</p>` : ''}</section>`;
+  }
+
   const VIEWS = {
     async now() {
       const m = s.market;
       const c = s.accounts;
-      const { events } = await api('/api/agent/log');
-      const open = s.open.map(t => `<div class="kv"><span><a class="link" href="${chartUrl(t.symbol)}">${esc(t.label)}</a> · ${t.dir > 0 ? 'bought' : 'sold short'} ${inr(t.qty, 0)}</span><b>${pl(t.pnl)}</b><span>In at</span><b>${px(t.entry)}</b><span>Now</span><b>${px(t.last)}</b><span>Stop</span><b class="down">${px(t.stop)}</b><span>Target</span><b class="up">${px(t.target)}</b></div><p class="muted" style="margin:10px 0">Claude: ${esc(t.why)}</p>`).join('');
-      return `<div class="trader2">
+      const [{ events }, n] = await Promise.all([api('/api/agent/log'), api('/api/agent/next')]);
+      const open = s.open.map(t => `<div class="kv"><span><a class="link" href="${chartUrl(t.symbol)}">${esc(t.label)}</a> · ${t.dir > 0 ? 'bought' : 'sold short'} ${inr(t.qty, 0)}</span><b>${pl(t.pnl)}</b><span>In at</span><b>${px(t.entry)}</b><span>Now</span><b>${px(t.last)}</b><span>Stop</span><b class="down">${px(t.stop)}</b><span>Target</span><b class="up">${px(t.target)}</b></div><p class="muted" style="margin:10px 0">Why: ${esc(t.why)}</p>`).join('');
+      return `${nextBuys(n)}<div class="trader2">
         <section class="panel"><header><h2>Open position</h2>${s.open.length ? '<button class="btn small" id="closeAll">Close now</button>' : ''}</header>${open || '<div class="empty">Nothing open.</div>'}</section>
         <section class="panel"><header><h2>Market</h2><b class="${m.open ? 'up' : ''}">${m.open ? 'Open' : 'Closed'}</b></header>${kv([
           [m.open ? 'Closes' : 'Opens', full(m.next)], ['In', esc(m.countdown)], ['Trading hours', `${m.hours} IST`], ['New trades', m.entries], ['Everything closed by', m.flat_by], m.holidays[0] && ['Next holiday', day(m.holidays[0])],
@@ -99,15 +112,15 @@
     async test() {
       const t = await api('/api/agent/backtest');
       if (!t.ok) return '<section class="panel"><div class="empty">Not tested yet. Run <code>npm run backtest:agent</code>.</div></section>';
-      const main = t.rows[t.rows.length - 1];
+      const main = t.main || t.rows[t.rows.length - 1];
       const cell = p => `<td>${p.n}</td><td>${p.n ? pl(p.net) : '—'}</td>`;
       const up = main.all.net > 0 && main.test.net > 0;
       return `<section class="panel"><header><h2>These rules on past prices</h2><span class="muted" style="font-size:12px">${t.stocks} stocks · ${day(t.from)} to ${day(t.to)}</span></header>
         <p style="font-size:15px"><b>₹10,000 would have become ₹${inr(main.all.equity, 0)}</b> after charges, over ${main.all.n} trades. ${up ? 'The last, untouched part also made money, but the sample is small.' : 'The rules lost money, so do not use them with real money.'}</p>
         <p class="muted" style="margin-top:8px">Taken one by one, ${inr(t.every.n, 0)} setups made ${t.every.grossR}× the risk before charges and slippage, and ${t.every.avgR}× after them. Charges are the main problem at this account size.</p>
         <div style="margin-top:14px">${curve(t.curve.map(p => ({ value: 10000 + p.value })), 10000, 'Tested balance')}</div>
-        <div class="scroll"><table class="t"><thead><tr><th></th><th colspan="2">First half</th><th colspan="2">Next quarter</th><th colspan="2">Last quarter</th><th>All</th><th>Won</th><th>Deepest fall</th><th>Charges and slippage</th></tr></thead><tbody>${[...t.rows, ...(t.margins || []), t.baseline].map(r => `<tr class="${r === main ? 'rec' : ''}"><td><b>${esc(r.name)}</b></td>${cell(r.train)}${cell(r.validation)}${cell(r.test)}<td>${pl(r.all.net)}</td><td>${r.all.win ?? '—'}%</td><td>${r.all.drawdown}%</td><td>${rs(r.all.cost)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="note">Each pair is the number of trades and the result. The highlighted rules find the trades. The “Sell at” rows use the same trades with your kind of margins. Claude’s own choice is not in this test, because it may already know past days. Only the record from now on can show whether Claude helps. Repeat with <code>npm run backtest:radar</code>, then <code>npm run backtest:agent</code>.</p></section>`;
+        <div class="scroll"><table class="t"><thead><tr><th></th><th colspan="2">First half</th><th colspan="2">Next quarter</th><th colspan="2">Last quarter</th><th>All</th><th>Won</th><th>Deepest fall</th><th>Charges and slippage</th></tr></thead><tbody>${[...(t.main ? [t.main] : []), ...(t.margins || []).filter(m => !t.main || !(m.profit_pct === t.main.profit_pct && m.loss_pct === t.main.loss_pct)), ...t.rows, t.baseline].map(r => `<tr class="${r === main ? 'rec' : ''}"><td><b>${esc(r.name)}</b></td>${cell(r.train)}${cell(r.validation)}${cell(r.test)}<td>${pl(r.all.net)}</td><td>${r.all.win ?? '—'}%</td><td>${r.all.drawdown}%</td><td>${rs(r.all.cost)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="note">Each pair is the number of trades and the result. The highlighted row is the strength rule. The “Sell at” rows are the same rule with other margins. The rows below them are the older setups Claude picks from. Futures positions, and Claude’s own choices and early exits, are not in this test. Only the record from now on can show whether Claude helps. Repeat with <code>npm run backtest:radar</code>, then <code>npm run backtest:agent</code>.</p></section>`;
     },
 
     async settings() {
@@ -115,7 +128,7 @@
       const R = s.ranges;
       const num = (k, label, step = 1) => `<label>${label}<input name="${k}" type="number" step="${step}" min="${R[k]?.[0] ?? 0}" max="${R[k]?.[1] ?? 100}" value="${c[k]}" required inputmode="decimal"></label>`;
       return `<section class="panel"><header><h2>Settings</h2></header><form class="form" id="form">
-        ${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
+        <label>What to buy<select name="buy_rule"><option value="strength"${c.buy_rule === 'strength' ? ' selected' : ''}>The strongest rising stock</option><option value="claude"${c.buy_rule === 'claude' ? ' selected' : ''}>Claude picks a setup, or none</option></select></label>${num('min_strength', 'Buy when strength is over')}${num('risk_pct', 'Risk per trade %', 0.1)}${num('daily_loss_pct', 'Daily loss limit %', 0.1)}${num('weekly_loss_pct', 'Weekly loss limit %', 0.1)}${num('max_trades', 'Trades a day')}${num('max_losses', 'Stop after losses in a row')}${num('min_rr', 'Least reward for ₹1 of risk', 0.1)}${num('max_cost_share', 'Most charges, as a share of the risk', 0.01)}<label>When to sell a stock<select name="exit_mode"><option value="percent"${c.exit_mode === 'percent' ? ' selected' : ''}>At my profit and loss margins</option><option value="plan"${c.exit_mode === 'plan' ? ' selected' : ''}>At the setup’s own target and stop</option></select></label>${num('profit_pct', 'Profit margin %', 0.1)}${num('loss_pct', 'Loss margin %', 0.1)}${num('min_confidence', 'Least confidence from Claude')}
         <label>Claude model<select name="model">${Object.entries(s.models).map(([k, v]) => `<option value="${k}"${k === c.model ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
         <div class="wide row"><button class="btn main">Save</button></div></form>
         <p class="note">Connect Claude on the <a class="link" href="/app/settings">Settings page</a>. For trades it answers at most 80 short requests a day and receives market numbers only. The chat answers up to 60 messages a day and also sees your balances and trades, so it can answer about them. Claude never gets your Zerodha login or keys. It only names a setup; the code checks the limits and places the order.</p></section>`;

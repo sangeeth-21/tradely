@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * The /FTT page: up or down signals for BTC and ETH with a time to buy and a time the trade ends, and practice guesses.
+ * The /FTT page: up or down signals for BTC and ETH with a time to buy and a time the trade ends, and practice trades: the user's own and automatic ones.
  * There is no money in it and no way to place an order: it has its own prices and never touches the AI Trader or any trading platform.
  */
 const fs = require('node:fs');
@@ -18,6 +18,8 @@ const SYMBOLS = Object.keys(COINS);
 const START = 10000; // practice points
 const STAKE = 100;
 const MAX_OPEN = 5;
+const AUTO = { on: true, amount: 100, minutes: 5 }; // the automatic practice trader
+const AMOUNTS = [50, 100, 250, 500];
 const MAX_CLAUDE = 40; // questions a day
 const ENTER_MS = 20000; // a signal can be followed this long after its minute began
 const FRESH_MS = 10000; // an older price is not "now"
@@ -41,6 +43,8 @@ class Ftt {
     );
     CREATE INDEX IF NOT EXISTS idx_ftt_open ON ftt_guesses(result, due);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ftt_signal ON ftt_guesses(symbol, minutes, due) WHERE source = 'signal';`);
+    if (!this.all('PRAGMA table_info(ftt_guesses)').some(c => c.name === 'amount')) this.db.exec('ALTER TABLE ftt_guesses ADD COLUMN amount INTEGER');
+    this.auto = { ...AUTO, ...service.store.getSetting('ftt_auto') };
     this.asking = false;
     this.done = {};
   }
@@ -73,9 +77,9 @@ class Ftt {
   }
 
   async tick() {
-    await this.feed.tick(this.all(`SELECT 1 FROM ftt_guesses WHERE result IS NULL AND source IN ('you', 'claude') LIMIT 1`).length > 0);
+    await this.feed.tick(this.all(`SELECT 1 FROM ftt_guesses WHERE result IS NULL AND source IN ('you', 'claude', 'auto') LIMIT 1`).length > 0);
     this.settle();
-    this.record();
+    await this.trade(this.record());
   }
 
   /** The newest price if it is really from now, else null. */
@@ -94,6 +98,7 @@ class Ftt {
   /** At each new minute: a signal where the rule fires, one at a time per coin and length, exactly as the past test counts them. */
   record() {
     const bar = Math.floor(this.now() / 60000) * 60000;
+    const found = [];
     for (const symbol of SYMBOLS) {
       if (this.done[symbol] === bar || !this.feed.current(symbol)) continue;
       this.done[symbol] = bar;
@@ -103,8 +108,43 @@ class Ftt {
         const g = guess(candles, minutes);
         if (!g?.dir || this.all(`SELECT 1 FROM ftt_guesses WHERE source = 'signal' AND symbol = ? AND minutes = ? AND due > ? LIMIT 1`, symbol, minutes, bar).length) continue;
         this.add({ at: bar, source: 'signal', symbol, minutes, dir: g.dir, entry: g.price, due: bar + minutes * 60000 });
+        found.push({ symbol, minutes, dir: g.dir, due: bar + minutes * 60000 });
       }
     }
+    return found;
+  }
+
+  /** The automatic practice trader: it follows each signal of its length, at the live price a person would get and not the candle's. */
+  async trade(signals) {
+    const mine = this.auto.on ? signals.filter(s => s.minutes === this.auto.minutes) : [];
+    if (!mine.length) return;
+    await this.feed.loadPrices();
+    for (const s of mine) {
+      const p = this.price(s.symbol);
+      if (p && this.account().balance >= this.auto.amount) this.add({ at: this.now(), source: 'auto', ...s, entry: p.ltp, amount: this.auto.amount });
+    }
+  }
+
+  setAuto({ on, amount, minutes } = {}) {
+    if (typeof on !== 'boolean') throw bad('Choose on or off.');
+    if (!AMOUNTS.includes(amount)) throw bad(`Choose an amount: ${AMOUNTS.join(', ')}.`);
+    if (!MINUTES.includes(minutes)) throw bad('Choose 1, 5 or 15 minutes.');
+    this.auto = { on, amount, minutes };
+    this.service.store.setSetting('ftt_auto', this.auto);
+    return this.trades();
+  }
+
+  account() {
+    const midnight = Date.parse(`${dayStr(this.now() / 1000)}T00:00:00+05:30`);
+    const net = `CASE result WHEN 'WIN' THEN amount * ${PAYOUT} WHEN 'LOSS' THEN -amount ELSE 0 END`;
+    const [a] = this.all(`SELECT COUNT(*) AS n, SUM(result = 'WIN') AS won, SUM(result = 'LOSS') AS lost, SUM(${net}) AS net, SUM(CASE WHEN due >= ? THEN ${net} ELSE 0 END) AS today, SUM(CASE WHEN result IS NULL THEN amount ELSE 0 END) AS held FROM ftt_guesses WHERE source = 'auto'`, midnight);
+    const r = v => Math.round((v || 0) * 100) / 100;
+    return { ...this.auto, n: a.n, won: a.won || 0, lost: a.lost || 0, net: r(a.net), today: r(a.today), balance: r(START + (a.net || 0) - (a.held || 0)), start: START };
+  }
+
+  /** The automatic trades, newest first, with what each one gained or lost. */
+  trades() {
+    return { ...this.account(), amounts: AMOUNTS, list: this.all(`SELECT id, at, due, symbol, minutes, dir, entry, exit, result, amount FROM ftt_guesses WHERE source = 'auto' ORDER BY id DESC LIMIT 100`).map(t => ({ ...t, net: { WIN: t.amount * PAYOUT, LOSS: -t.amount }[t.result] ?? 0 })) };
   }
 
   settle() {
@@ -208,7 +248,7 @@ class Ftt {
     return {
       now: this.now(), enter_ms: ENTER_MS, prices: Object.fromEntries(SYMBOLS.map(s => [s, this.price(s)?.ltp ?? null])), bar: this.feed.finished(symbol).at(-1)?.t ?? null, error: this.feed.error || null,
       signals: this.all(`SELECT id, at, due, dir, entry, exit, result FROM ftt_guesses WHERE source = 'signal' AND symbol = ? AND minutes = ? ORDER BY at DESC LIMIT 12`, symbol ?? '', minutes),
-      open: running, won: n('WIN'), lost: n('LOSS'), points: Math.round(START + n('WIN') * STAKE * PAYOUT - n('LOSS') * STAKE - running.length * STAKE), stake: STAKE,
+      auto: this.account(), open: running, won: n('WIN'), lost: n('LOSS'), points: Math.round(START + n('WIN') * STAKE * PAYOUT - n('LOSS') * STAKE - running.length * STAKE), stake: STAKE,
       recent: this.all(`SELECT * FROM ftt_guesses WHERE source = 'you' AND symbol IN ('BTC', 'ETH') AND result IS NOT NULL ORDER BY due DESC LIMIT 10`),
     };
   }
@@ -242,6 +282,8 @@ function mountFtt(app, ftt) {
   app.get('/api/ftt/about', wrap(() => ftt.about()));
   app.get('/api/ftt/view/:symbol', wrap(req => ftt.view(req.params.symbol, Number(req.query.m))));
   app.get('/api/ftt/mine', wrap(req => ftt.mine(String(req.query.s || ''), Number(req.query.m) || 5)));
+  app.get('/api/ftt/auto', wrap(() => ftt.trades()));
+  app.post('/api/ftt/auto', wrap(req => ftt.setAuto(req.body)));
   app.post('/api/ftt/guess', wrap(req => ftt.play(req.body)));
   app.post('/api/ftt/claude', wrap(req => ftt.consult(req.body)));
 }

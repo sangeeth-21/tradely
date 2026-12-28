@@ -162,11 +162,40 @@ test('FTT stays apart: no broker, no platform, no Tradely parts, and its skills 
   }
   assert.ok(!(await (await fetch(`${base}/nav-rail.js`)).text()).includes('FTT'));
   assert.equal((await fetch(`${base}/app/ftt`, { redirect: 'manual' })).headers.get('location'), '/FTT');
-  for (const p of ['/static/site/ftt.css', '/static/site/ftt.svg', '/api/ftt/about', '/api/ftt/view/BTC?m=5', '/api/ftt/mine?s=ETH&m=1']) assert.equal((await fetch(base + p)).status, 200, p);
+  for (const p of ['/static/site/ftt.css', '/static/site/ftt.svg', '/api/ftt/about', '/api/ftt/view/BTC?m=5', '/api/ftt/mine?s=ETH&m=1', '/api/ftt/auto']) assert.equal((await fetch(base + p)).status, 200, p);
   assert.equal((await fetch(`${base}/api/ftt/view/NIFTY`)).status, 404);
   const post = (body, headers = {}) => fetch(`${base}/api/ftt/guess`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
   await x.go(0);
   assert.equal((await post({ symbol: 'BTC', minutes: 5, dir: 1 })).status, 200);
   assert.equal((await post({ symbol: 'BTC', minutes: 5, dir: 9 })).status, 400);
   assert.equal((await post({ symbol: 'BTC', minutes: 5, dir: 1 }, { Origin: 'https://evil.example' })).status, 403);
+});
+
+test('FTT scale: a close just past each price gives exactly that signal', () => {
+  const walk = f => { let c = 100; return Array.from({ length: 120 }, (_, i) => { const o = c; c += f(i); return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }); };
+  for (const list of [walk(i => Math.sin(i / 3)), walk(() => -0.3), walk(() => 0.3)]) {
+    const { up, down } = guess(list, 5).levels;
+    const after = c => guess([...list, { t: 7200, o: c, h: c, l: c, c }], 5).dir;
+    assert.ok(up < down);
+    assert.deepEqual([after(up - 0.001), after(up + 0.001), after(down - 0.001), after(down + 0.001)], [1, 0, 0, -1]);
+  }
+});
+
+test('FTT automatic practice: follows signals of its length at the live price, logs amount and result, and can be switched off', async t => {
+  const x = rig(t);
+  x.path = m => (m < -20 ? 100 + Math.sin(m / 3) : 100 - (m + 20) * 0.5);
+  x.ltp = 90;
+  await x.go(0);
+  let a = x.ftt.trades();
+  assert.deepEqual([a.on, a.list.length, a.balance], [true, 2, 9800], 'BTC and ETH, one each, only 5 minutes');
+  assert.deepEqual([a.list[0].entry, a.list[0].amount, a.list[0].dir, a.list[0].due, a.list[0].at], [90, 100, 1, T0 + 300000, x.time]);
+  x.ltp = 91;
+  assert.throws(() => x.ftt.setAuto({ on: true, amount: 70, minutes: 5 }), e => e.status === 400);
+  x.ftt.setAuto({ on: false, amount: 250, minutes: 5 });
+  await x.go(300000);
+  a = x.ftt.trades();
+  assert.deepEqual([a.list.length, a.list[0].result, a.list[0].exit, a.list[0].net, a.today, a.balance, a.won], [2, 'WIN', 91, 85, 170, 10170, 2]);
+  const again = new Ftt(x.svc, { feed: x.ftt.feed });
+  assert.deepEqual([again.auto.on, again.auto.amount], [false, 250], 'kept after a restart');
+  assert.equal(x.ftt.mine('BTC').points, 10000, 'the user\'s own points are separate');
 });

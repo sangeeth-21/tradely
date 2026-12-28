@@ -18,6 +18,8 @@
   let sound = false;
   let view = null;
   let mine = null;
+  let trades = null;
+  let where = 'trade';
   let about = null;
   let asking = false;
   let skew = 0; // server clock minus this device's clock
@@ -27,33 +29,47 @@
   const PATH = { 1: '<path d="M12 20V5M5 12l7-7 7 7"/>', '-1': '<path d="M12 4v15M5 12l7 7 7-7"/>', 0: '<path d="M12 7v5l3 2"/><circle cx="12" cy="12" r="9"/>' };
   const icon = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATH[d]}</svg>`;
   const word = d => ({ 1: 'Up', '-1': 'Down', 0: 'No guess' })[d];
-  const cls = d => ({ 1: 'rise', '-1': 'fall', 0: '' })[d]; // Up is white with a red edge, Down is solid red
+  const cls = d => ({ 1: 'rise', '-1': 'fall', 0: '' })[d]; // Up is green, Down is red
   const price = v => (v === null || v === undefined ? '—' : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
   const clock = (ms, s = true) => new Date(ms).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', ...(s ? { second: '2-digit' } : {}), hour12: false });
+  const date = ms => new Date(ms).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' });
+  const pts = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toLocaleString('en-IN', { maximumFractionDigits: 1 })}`;
   const left = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const now = () => Date.now() + skew;
   const length = m => `${m} minute${Number(m) === 1 ? '' : 's'}`;
 
-  const TABS = [['times', 'Signals'], ['mine', 'My practice'], ['claude', 'Ask Claude'], ['results', 'Test results'], ['help', 'Help']];
+  const VIEWS = {
+    trade: ['Trade', '<path d="M4 19h16M7 15V9m5 6V5m5 10v-4"/>'], auto: ['AI trades', '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4M9.500 13v1m5-1v1"/>'],
+    times: ['Signals', '<path d="M7 20V6m0 0L3.500 9.500M7 6l3.500 3.500M17 4v14m0 0l-3.500-3.500M17 18l3.500-3.500"/>'], mine: ['My practice', '<circle cx="12" cy="8" r="4"/><path d="M5 20c1-4 4-5 7-5s6 1 7 5"/>'],
+    claude: ['Ask Claude', '<path d="M4 5h16v11H10l-5 4v-4H4z"/>'], results: ['Test results', '<path d="M5 12l5 5L20 6"/>'], help: ['Help', '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.4-1 .8-1 1.700M12 17v.1"/>'],
+  };
+  const line = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   page.innerHTML = `
-    <header class="bar"><div class="brand"><span>${icon(1)}${icon(-1)}</span><h1>FTT Signals</h1></div>
+    <aside class="menu" id="menu"><div class="brand"><span>${icon(1)}${icon(-1)}</span><h1>FTT Signals</h1></div>
+      <nav aria-label="FTT menu">${Object.entries(VIEWS).map(([v, [t, d]]) => `<a href="#/${v}" id="to-${v}">${line(d)}${t}</a>`).join('')}</nav><p>Practice only. No money and no link to a trading platform.</p></aside>
+    <div class="shade" id="shade" hidden></div>
+    <div class="body">
+    <header class="bar"><button type="button" class="burger" id="burger" aria-controls="menu" aria-expanded="false">${line('<path d="M4 7h16M4 12h16M4 17h16"/>')}<span>Menu</span></button><h2 id="where">Trade</h2>
       <div class="coins" id="coins" role="group" aria-label="Coin">${COINS.map(c => `<button type="button" value="${c}"><b>${c}</b><span id="p${c}">—</span></button>`).join('')}</div>
-      <div class="points"><small>Practice points</small><b id="points">—</b></div></header>
+      <div class="points"><small>Today, India time</small><b id="clock">—</b></div></header>
     <div id="notice" role="status"></div>
-    <div class="desk">
-      <section class="chart card"><header><h2 id="title">—</h2><b id="now">—</b></header><div id="chart" role="img" aria-label="1-minute candlestick chart. White candles rose, red candles fell."></div><p class="key"><i class="rise"></i>Price rose <i class="fall"></i>Price fell</p></section>
-      <aside class="side">
-        <div class="set"><div class="seg" id="mins" role="group" aria-label="Trade length">${buttons([['1', '1 min'], ['5', '5 min'], ['15', '15 min']])}</div><button type="button" class="sound" id="sound" aria-pressed="false">Sound off</button></div>
-        <section class="call" id="call"><p>Loading prices…</p></section>
-        <div class="trade"><p id="stake"></p><button type="button" class="go rise" data-dir="1">${icon(1)} Up</button><button type="button" class="go fall" data-dir="-1">${icon(-1)} Down</button></div>
-      </aside>
+    <div class="pane" id="trade">
+      <a class="strip" id="strip" href="#/auto"></a>
+      <div class="desk">
+        <section class="chart card"><header><h2 id="title">—</h2><b id="now">—</b></header><div id="chart" role="img" aria-label="1-minute candlestick chart. Green candles rose, red candles fell."></div><p class="key"><i class="rise"></i>Up <i class="fall"></i>Down <span>Dashed lines: where the next signal would come</span></p></section>
+        <aside class="side">
+          <div class="set"><div class="seg" id="mins" role="group" aria-label="Trade length">${buttons([['1', '1 min'], ['5', '5 min'], ['15', '15 min']])}</div><button type="button" class="sound" id="sound" aria-pressed="false">Sound off</button></div>
+          <section class="call" id="call"><p>Loading prices…</p></section>
+          <div class="trade"><p id="stake"></p><button type="button" class="go rise" data-dir="1">${icon(1)} Up</button><button type="button" class="go fall" data-dir="-1">${icon(-1)} Down</button></div>
+        </aside>
+      </div>
     </div>
-    <nav class="tabs" id="tabs" role="tablist">${TABS.map(([v, t]) => `<button type="button" role="tab" value="${v}" id="tab-${v}" aria-controls="${v}">${t}</button>`).join('')}</nav>
-    <section class="card pane" id="times" role="tabpanel" aria-labelledby="tab-times"></section>
-    <section class="card pane" id="mine" role="tabpanel" aria-labelledby="tab-mine"></section>
-    <section class="card pane" id="claude" role="tabpanel" aria-labelledby="tab-claude"></section>
-    <div class="pane two" id="results" role="tabpanel" aria-labelledby="tab-results"><section class="card" id="proof"></section><section class="card"><header><h2>Every rule tested</h2></header><div id="rules"></div></section></div>
-    <div class="pane two" id="help" role="tabpanel" aria-labelledby="tab-help">
+    <section class="pane card" id="auto"></section>
+    <section class="pane card" id="times"></section>
+    <section class="pane card" id="mine"></section>
+    <section class="pane card" id="claude"></section>
+    <div class="pane two" id="results"><section class="card" id="proof"></section><section class="card"><header><h2>Every rule tested</h2></header><div id="rules"></div></section></div>
+    <div class="pane two" id="help">
       <section class="card"><header><h2>How to read a signal</h2></header><ol class="steps">
         <li><b>Wait</b><span>The page checks at the start of every minute. Most minutes have no signal.</span></li>
         <li><b>Buy time</b><span>When a signal comes, it shows Up or Down and 20 seconds to follow it.</span></li>
@@ -66,7 +82,7 @@
         <li>Even at 56% right, long losing runs are normal. Never raise the stake to win a loss back.</li></ul></section>
       <section class="card"><header><h2>What Claude has learned</h2></header><div id="skills"></div></section>
       <section class="card"><header><h2>GitHub projects studied</h2></header><div class="repos">${REPOS.map(([r, idea, found]) => `<a href="https://github.com/${r}" target="_blank" rel="noopener noreferrer"><b>${esc(r.split('/')[1])}</b><span>${esc(idea)}</span><small>${esc(found)}</small></a>`).join('')}</div><p class="note">Their ideas were written anew and tested here. None of their code runs on this site.</p></section>
-    </div>`;
+    </div></div>`;
   const $ = id => document.getElementById(id);
   const put = (id, html) => { const x = $(id); if (x.shown !== html) x.innerHTML = x.shown = html; };
   let toastTimer;
@@ -82,7 +98,9 @@
   // ---- chart
   let ui = null;
   const RED = '#D3122A';
+  const GREEN = '#0A7D45';
   const LINE = '#F6E1E4';
+  const tint = d => (d > 0 ? GREEN : RED);
   function drawChart() {
     if (!view.candles.length) return;
     if (!ui) {
@@ -90,7 +108,7 @@
         autoSize: true, layout: { background: { type: 'solid', color: '#ffffff' }, textColor: '#7A5A5E', fontFamily: '"Inter Tight", system-ui, sans-serif' }, grid: { vertLines: { visible: false }, horzLines: { color: LINE } },
         timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6, borderColor: LINE }, rightPriceScale: { borderColor: LINE },
       });
-      ui = { chart, lines: [], candles: chart.addCandlestickSeries({ upColor: '#ffffff', downColor: RED, borderUpColor: RED, borderDownColor: RED, wickUpColor: RED, wickDownColor: RED, priceLineColor: '#2A1013' }) };
+      ui = { chart, lines: [], candles: chart.addCandlestickSeries({ upColor: GREEN, downColor: RED, borderVisible: false, wickUpColor: GREEN, wickDownColor: RED, priceLineColor: '#2A1013' }) };
     }
     ui.candles.setData(view.candles.map(([t, open, high, low, close]) => ({ time: t + IST, open, high, low, close })));
     if (ui.symbol !== view.symbol) ui.chart.timeScale().setVisibleLogicalRange({ from: view.candles.length - (innerWidth > 760 ? 90 : 48), to: view.candles.length + 5 });
@@ -102,13 +120,17 @@
   function drawLines() {
     if (!ui || !mine) return;
     const run = [...mine.signals.filter(g => !g.result).map(g => ({ ...g, title: `Signal ${word(g.dir)}` })), ...mine.open.filter(g => g.symbol === sym).map(g => ({ ...g, title: `You ${word(g.dir)}` }))];
-    const key = `${run.map(g => g.title + g.id).join()}|${mine.signals[0]?.id}`;
+    const next = view.guess?.levels;
+    const key = `${run.map(g => g.title + g.id).join()}|${mine.signals[0]?.id}|${next?.up}`;
     if (ui.key === key) return;
     ui.key = key;
     ui.lines.forEach(l => ui.candles.removePriceLine(l));
-    ui.lines = run.map(g => ui.candles.createPriceLine({ price: g.entry, title: g.title, color: RED, lineWidth: 2, lineStyle: g.dir > 0 ? 2 : 0, axisLabelVisible: true }));
+    ui.lines = [
+      ...run.map(g => ({ price: g.entry, title: g.title, color: tint(g.dir), lineWidth: 2, lineStyle: 0, axisLabelVisible: true })),
+      ...(next ? [[next.up, 1], [next.down, -1]].map(([p, d]) => ({ price: p, title: '', color: tint(d), lineWidth: 1, lineStyle: 2, axisLabelVisible: true })) : []),
+    ].map(l => ui.candles.createPriceLine(l));
     const first = view.candles[0]?.[0] ?? 0;
-    ui.candles.setMarkers(mine.signals.filter(g => g.at / 1000 > first).reverse().map(g => ({ time: g.at / 1000 - 60 + IST, position: g.dir > 0 ? 'belowBar' : 'aboveBar', shape: g.dir > 0 ? 'arrowUp' : 'arrowDown', color: '#2A1013' })));
+    ui.candles.setMarkers(mine.signals.filter(g => g.at / 1000 > first).reverse().map(g => ({ time: g.at / 1000 - 60 + IST, position: g.dir > 0 ? 'belowBar' : 'aboveBar', shape: g.dir > 0 ? 'arrowUp' : 'arrowDown', color: tint(g.dir) })));
   }
   function movePrice(p) {
     const c = view?.candles.at(-1);
@@ -126,18 +148,23 @@
     const t = now();
     const g = mine.signals.find(x => x.due > t);
     const open = g && t < g.at + mine.enter_ms;
-    const rsi = view.guess?.rsi;
+    const lv = view.guess?.levels;
     const test = tested(sym, mins);
     $('call').className = `call ${g ? cls(g.dir) : ''} ${open ? 'open' : ''}`;
     put('call', `<div class="top"><span class="arrow">${icon(g?.dir || 0)}</span><div><small>${sym}, ${length(mins)}</small><b>${g ? (open ? `Buy ${word(g.dir)} now` : `${word(g.dir)} is running`) : view.guess ? 'Wait' : 'Loading'}</b><span id="hint"></span></div></div>
       <div class="when"><div><small>Buy time</small><b id="w1"></b></div><div><small>${g ? 'Ends in' : 'Next check'}</small><b id="w2"></b></div><div><small>End time</small><b id="w3"></b></div></div>
-      ${rsi === undefined ? '' : `<div class="rsi" role="img" aria-label="RSI ${rsi}. Up signal under 30, down signal over 70."><u style="left:${Math.max(1, Math.min(99, rsi))}%"></u></div><div class="scale"><span>Under 30: Up</span><span>RSI ${rsi.toFixed(1)}</span><span>Over 70: Down</span></div>`}
+      ${lv ? `<div class="zone" role="img" aria-label="Up signal under ${price(lv.up)}. Down signal over ${price(lv.down)}."><i></i><i></i><i></i><u id="here"><b id="hereP"></b></u></div><div class="scale"><span>Up signal<b>under ${price(lv.up)}</b></span><span>Down signal<b>over ${price(lv.down)}</b></span></div>` : ''}
       ${test ? `<p>Right <b>${test.right}%</b> of the time in a year of past prices. ${test.right > about.break_even ? `Break-even is ${about.break_even}%, so the lead is thin.` : `That is <b>below</b> the ${about.break_even}% needed, so it lost.`}</p>` : ''}`);
     $('stake').textContent = `Practice: 100 points, ends ${length(mins)} after you press`;
     const minute = Math.floor(t / 60000) * 60000 + 60000;
-    $('hint').textContent = g ? (open ? `${Math.ceil((g.at + mine.enter_ms - t) / 1000)} seconds left to buy` : 'Too late to join. Wait for the next one.') : 'No signal this minute';
+    $('hint').textContent = g ? (open ? `${Math.ceil((g.at + mine.enter_ms - t) / 1000)} seconds left to buy` : 'Too late to join. Wait for the next one.') : `Next decision at ${clock(minute)}`;
     $('w1').textContent = g ? clock(g.at) : clock(minute);
     $('w2').textContent = left((g ? g.due : minute) - t);
+    const p = mine.prices[sym];
+    if (lv && p) { // the middle half of the scale is the quiet zone
+      $('here').style.left = `${Math.max(9, Math.min(91, 25 + (50 * (p - lv.up)) / (lv.down - lv.up)))}%`;
+      $('hereP').textContent = price(p);
+    }
     $('w3').textContent = g ? clock(g.due) : clock(minute + Number(mins) * 60000);
     if (open && rung !== g.id) {
       if (rung !== null || sound) ring(g.dir);
@@ -166,14 +193,14 @@
   function drawTimes() {
     put('times', `<header><h2>Buy and end times</h2><span class="soft">${sym}, ${length(mins)}, India time</span></header>${mine.signals.length ? `<div class="rows">${mine.signals.map(g => {
       const [t, c] = g.result ? RES[g.result] || RES.VOID : ['Running', 'run'];
-      return `<div><span class="dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${word(g.dir)}</b><small>${price(g.entry)}${g.exit ? ` → ${price(g.exit)}` : ''}</small></div><div><small>Buy</small><b class="num">${clock(g.at, false)}</b></div><div><small>End</small><b class="num">${clock(g.due, false)}</b></div><b class="out ${c}">${t}</b></div>`;
+      return `<div><span class="dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${word(g.dir)}</b><small>${price(g.entry)}${g.exit ? ` → ${price(g.exit)}` : ''}</small></div><div><small>Buy</small><b class="num">${clock(g.at, false)}</b><small>${date(g.at)}</small></div><div><small>End</small><b class="num">${clock(g.due, false)}</b></div><b class="out ${c}">${t}</b></div>`;
     }).join('')}</div>` : `<div class="empty">No signal yet for this choice. They come when a price has moved fast, usually several times a day.</div>`}`);
   }
 
   function drawMine() {
     const total = mine.won + mine.lost;
-    put('mine', `<header><h2>Your practice</h2><span class="soft">100 points a guess</span></header>
-      <div class="stats"><div><small>Right</small><b>${mine.won}</b></div><div><small>Wrong</small><b class="loss">${mine.lost}</b></div><div><small>Hit rate</small><b>${total ? `${Math.round((1000 * mine.won) / total) / 10}%` : '—'}</b></div></div>
+    put('mine', `<header><h2>Your practice</h2><b>${mine.points.toLocaleString('en-IN')} points</b></header>
+      <div class="stats"><div><small>Right</small><b class="win">${mine.won}</b></div><div><small>Wrong</small><b class="loss">${mine.lost}</b></div><div><small>Hit rate</small><b>${total ? `${Math.round((1000 * mine.won) / total) / 10}%` : '—'}</b></div></div>
       ${mine.open.map(g => {
         const s = g.price === null ? 0 : Math.sign(g.price - g.entry) * g.dir;
         return `<div class="run ${s > 0 ? 'good' : s < 0 ? 'poor' : ''}"><span class="dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${g.symbol}, ${g.minutes} min</b><small>from ${price(g.entry)}, now ${price(g.price)}</small></div><b class="num">${g.due > now() ? left(g.due - now()) : 'Ending…'}</b></div>`;
@@ -181,9 +208,39 @@
       ${mine.recent.length ? `<ul class="list">${mine.recent.map(g => { const [t, c] = RES[g.result] || RES.VOID; return `<li><span class="dot ${cls(g.dir)}">${icon(g.dir)}</span><div><b>${g.symbol}, ${g.minutes} min</b><small>${price(g.entry)} → ${price(g.exit)}</small></div><div class="res"><b class="${c}">${t}</b><small>${{ WIN: '+85', LOSS: '−100' }[g.result] || '0'} · ${clock(g.due, false)}</small></div></li>`; }).join('')}</ul>` : mine.open.length ? '' : '<div class="empty">No guesses yet. Press Up or Down to try one.</div>'}`);
   }
 
+  /** The automatic practice trader: one line on the Trade page and the full list on its own. */
+  function drawStrip() {
+    const a = mine.auto;
+    put('strip', `<b>AI trades</b><span class="${a.on ? 'win' : 'soft'}">${a.on ? 'On' : 'Off'}</span><span>Balance <b>${a.balance.toLocaleString('en-IN')}</b></span><span>Today <b class="${a.today > 0 ? 'win' : a.today < 0 ? 'loss' : ''}">${pts(a.today)}</b></span><span class="more">See all</span>`);
+  }
+  function drawAuto() {
+    if (!trades) return;
+    const a = trades;
+    const total = a.won + a.lost;
+    const pickOne = (name, list, value, unit) => `<div class="seg" role="group" aria-label="${unit}">${list.map(v => `<button type="button" data-auto="${name}" value="${v}" aria-pressed="${v === value}">${v}</button>`).join('')}</div>`;
+    put('auto', `<header><h2>AI trades</h2><button type="button" class="switch" data-auto="on" role="switch" aria-checked="${a.on}">${a.on ? 'On' : 'Off'}</button></header>
+      <p class="note first">Buys by itself when a signal comes, day and night, with practice points. It follows the tested rule; Claude is not asked for each trade.</p>
+      <div class="stats four"><div><small>Balance</small><b>${a.balance.toLocaleString('en-IN')}</b></div><div><small>Today</small><b class="${a.today > 0 ? 'win' : a.today < 0 ? 'loss' : ''}">${pts(a.today)}</b></div><div><small>Right / wrong</small><b>${a.won} / ${a.lost}</b></div><div><small>Hit rate</small><b>${total ? `${Math.round((1000 * a.won) / total) / 10}%` : '—'}</b></div></div>
+      <div class="opts"><label>Entry amount, points${pickOne('amount', a.amounts, a.amount, 'Entry amount')}</label><label>Trade length, minutes${pickOne('minutes', [1, 5, 15], a.minutes, 'Trade length')}</label></div>
+      ${a.list.length ? `<div class="table" role="table" aria-label="AI trades"><div class="hd" role="row">${['Date', 'Trade', 'Buy time', 'Entry price', 'Amount', 'End time', 'Exit price', 'Result'].map(h => `<span role="columnheader">${h}</span>`).join('')}</div>${a.list.map(t => {
+        const cell = (h, v) => `<span role="cell" data-h="${h}">${v}</span>`;
+        const res = !t.result ? '<b class="soft">Running</b>' : t.result === 'WIN' ? `<b class="win">✓ ${pts(t.net)}</b>` : t.result === 'LOSS' ? `<b class="loss">✗ ${pts(t.net)}</b>` : `<b>${RES[t.result]?.[0] || ''}</b>`;
+        return `<div role="row">${cell('Date', date(t.at))}${cell('Trade', `<b class="tag ${cls(t.dir)}">${icon(t.dir)}${t.symbol} ${word(t.dir)}</b>`)}${cell('Buy time', clock(t.at))}${cell('Entry price', price(t.entry))}${cell('Amount', t.amount)}${cell('End time', clock(t.due))}${cell('Exit price', price(t.exit))}${cell('Result', res)}</div>`;
+      }).join('')}</div>` : `<div class="empty">${a.on ? 'Waiting for the next signal. The first trade will appear here.' : 'Switched off. Turn it on to follow the signals.'}</div>`}`);
+  }
+  let autoKey = '';
+  async function loadAuto() {
+    const a = mine.auto;
+    const key = [a.n, a.won, a.lost, a.balance, a.on, a.amount, a.minutes].join();
+    if (where !== 'auto' || key === autoKey) return;
+    autoKey = key;
+    trades = await api('/api/ftt/auto');
+    drawAuto();
+  }
+
   function drawClaude() {
     const c = view.claude;
-    const END = { WIN: '<b>✓ It was right.</b>', LOSS: '<b class="loss">✗ It was wrong.</b>', TIE: 'The price ended the same.', VOID: 'No price at the end.', PASS: '' };
+    const END = { WIN: '<b class="win">✓ It was right.</b>', LOSS: '<b class="loss">✗ It was wrong.</b>', TIE: 'The price ended the same.', VOID: 'No price at the end.', PASS: '' };
     const rec = about?.live['claude|all'];
     const busy = asking || view.asking;
     put('claude', `<header><h2>Ask Claude</h2>${rec ? `<span class="soft">Right ${rec.right}% of ${rec.n}</span>` : ''}</header>
@@ -197,7 +254,7 @@
     const day = iso => window.OB.day(iso);
     put('proof', `<header><h2>Was the signal right?</h2></header><div class="proof"><span></span><small>Past year</small><small>Per ₹100 trade</small><small>Live here</small>${about.test.signal.map(r => {
       const l = about.live[`signal|${r.coin}|${r.minutes}`];
-      return `<b>${r.coin} ${r.minutes} min</b><b class="${r.right > about.break_even ? '' : 'loss'}">${r.right}%</b><span class="num">${r.per100 > 0 ? '+' : '−'}₹${Math.abs(r.per100).toFixed(1)}</span><span>${l ? `${l.right}% of ${l.n}` : 'None yet'}</span>`;
+      return `<b>${r.coin} ${r.minutes} min</b><b class="${r.right > about.break_even ? 'win' : 'loss'}">${r.right}%</b><span class="num">${r.per100 > 0 ? '+' : '−'}₹${Math.abs(r.per100).toFixed(1)}</span><span>${l ? `${l.right}% of ${l.n}` : 'None yet'}</span>`;
     }).join('')}</div><p class="note">Break-even is ${about.break_even}% at an 85% payout. Tested on ${day(about.test.from)} to ${day(about.test.to)}, buying at the exact start of the minute on Binance prices. “Per ₹100 trade” is the average result on paper. Past results do not promise future ones.</p>`);
   }
 
@@ -227,7 +284,9 @@
     for (const c of COINS) $(`p${c}`).textContent = price(m.prices[c]);
     $('now').textContent = price(m.prices[sym]);
     put('notice', m.error && !m.prices[sym] ? `<div class="banner"><span><b>No live price.</b> ${esc(m.error)}. Trying again by itself.</span></div>` : '');
-    $('points').textContent = m.points.toLocaleString('en-IN');
+    $('clock').textContent = clock(m.now);
+    drawStrip();
+    loadAuto().catch(() => { autoKey = ''; });
     drawCall(); drawTimes(); drawMine(); drawLines();
   }
   const redraw = () => load().catch(err => toast(err.message));
@@ -270,16 +329,16 @@
     if (sound) ring(1);
   });
   page.addEventListener('click', async ev => {
-    const go = ev.target.closest('[data-dir]');
-    if (go) {
-      go.disabled = true;
+    const buy = ev.target.closest('[data-dir]');
+    if (buy) {
+      buy.disabled = true;
       try {
-        take(await api('/api/ftt/guess', 'POST', { symbol: sym, minutes: Number(mins), dir: Number(go.dataset.dir) }));
-        toast(`Practice started: ${sym} ${word(go.dataset.dir)}, ${length(mins)}.`);
+        take(await api('/api/ftt/guess', 'POST', { symbol: sym, minutes: Number(mins), dir: Number(buy.dataset.dir) }));
+        toast(`Practice started: ${sym} ${word(buy.dataset.dir)}, ${length(mins)}.`);
       } catch (err) {
         toast(err.message);
       }
-      go.disabled = false;
+      buy.disabled = false;
     }
     if (ev.target.id === 'ask') {
       const want = sym + mins;
@@ -295,15 +354,43 @@
       drawClaude();
     }
   });
-  function openTab(v) {
-    store.set('fttTab', v);
-    for (const [id] of TABS) {
-      $(id).hidden = id !== v;
-      $(`tab-${id}`).setAttribute('aria-selected', String(id === v));
+  $('auto').addEventListener('click', async ev => {
+    const b = ev.target.closest('[data-auto]');
+    if (!b || !trades) return;
+    const next = { on: trades.on, amount: trades.amount, minutes: trades.minutes };
+    if (b.dataset.auto === 'on') next.on = !next.on; else next[b.dataset.auto] = Number(b.value);
+    try {
+      trades = await api('/api/ftt/auto', 'POST', next);
+      drawAuto();
+    } catch (err) {
+      toast(err.message);
     }
+  });
+
+  // ---- the menu: each entry is a page of its own, so that Back works
+  function openMenu(on) {
+    $('menu').classList.toggle('out', on);
+    $('shade').hidden = !on;
+    $('burger').setAttribute('aria-expanded', String(on));
   }
-  $('tabs').addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { openTab(b.value); b.scrollIntoView({ block: 'nearest', inline: 'center' }); } });
-  openTab(TABS.some(([v]) => v === store.get('fttTab', 'times')) ? store.get('fttTab', 'times') : 'times');
+  function go() {
+    const v = location.hash.slice(2); // “#/auto”: no element has that id, so the browser does not scroll to it
+    where = VIEWS[v] ? v : 'trade';
+    for (const id of Object.keys(VIEWS)) {
+      $(id).hidden = id !== where;
+      if (id === where) $(`to-${id}`).setAttribute('aria-current', 'page'); else $(`to-${id}`).removeAttribute('aria-current');
+    }
+    $('where').textContent = VIEWS[where][0];
+    openMenu(false);
+    scrollTo(0, 0);
+    if (mine) loadAuto().catch(() => { autoKey = ''; });
+  }
+  addEventListener('hashchange', go);
+  $('burger').addEventListener('click', () => openMenu(!$('menu').classList.contains('out')));
+  $('shade').addEventListener('click', () => openMenu(false));
+  $('menu').addEventListener('click', ev => { if (ev.target.closest('a')) openMenu(false); });
+  addEventListener('keydown', ev => { if (ev.key === 'Escape') openMenu(false); });
+  go();
   press();
   second();
 })();

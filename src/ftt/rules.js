@@ -10,6 +10,7 @@ const MINUTES = [5]; // counted on 1-minute candles
 const PAYOUT = 0.85; // won per ₹1 on a right guess; a wrong one loses the ₹1
 const BREAK_EVEN = Math.round(1000 / (1 + PAYOUT)) / 10; // percent of guesses that must be right
 const WARM_UP = 60; // candles before the first guess
+const LOW = 20; // the signal's RSI limit, and 100 less this on the other side
 const DEAD_BAND = 0.02; // the model passes when it is this close to 50:50
 
 const RULES = {
@@ -20,7 +21,7 @@ const RULES = {
   combo: { name: 'Average, RSI and MACD', from: 'binary_options_bot', how: 'All three point the same way.' },
   rsi: { name: 'RSI turn', from: 'binary_options_bot', how: 'RSI under 30 may bounce up, over 70 may fall back.' },
   rsi_ema: { name: 'RSI with average', from: 'chfjpy_bot', how: 'RSI under 30 while the price is above its average, or the reverse. It almost never happens.' },
-  model: { name: 'Learned model', from: 'RNN-stocks-prediction', how: 'A small model trained on older BTC and ETH candles. It passes when it is close to 50:50.' },
+  model: { name: 'Learned model', from: 'RNN-stocks-prediction', how: 'A small model trained on older Bitcoin candles. It passes when it is close to 50:50.' },
 };
 const KEYS = Object.keys(RULES);
 
@@ -128,16 +129,10 @@ function combine(v) {
 }
 
 /**
- * A strong signal: the RSI turn after a fall or rise that is far outside the usual, on 1-minute and 5-minute candles.
- * The limits were chosen on the first half of the test year only.
+ * The page's signal: after a fall or rise far outside the usual (RSI under 20 or over 80), the price is guessed to turn back.
+ * The limit was chosen on the first half of the test year only.
  */
-function strong(x, i) {
-  const d = x.rsi[i] < 25 ? 1 : x.rsi[i] > 75 ? -1 : 0;
-  if (!d || i < 5) return false;
-  const far = -d * (x.c[i] - x.sma[i]) >= 2.5 * x.sd[i];
-  const fast = -d * (x.c[i] - x.c[i - 5]) >= 6 * x.atr[i];
-  return far && fast && (d > 0 ? x.rsi5[i] < 35 : x.rsi5[i] > 65);
-}
+const signal = (x, i) => (x.rsi[i] < LOW ? 1 : x.rsi[i] > 100 - LOW ? -1 : 0);
 
 /** The prices the next 1-minute candle must close under (Up signal) or over (Down signal). */
 function levels(x, i) {
@@ -146,17 +141,17 @@ function levels(x, i) {
     const fall = u / ratio - d;
     return x.c[i] + (fall >= 0 ? -fall : d * ratio - u);
   };
-  return { up: at(3 / 7), down: at(7 / 3) };
+  return { up: at(LOW / (100 - LOW)), down: at((100 - LOW) / LOW) };
 }
 
-/** The reading at the last of these finished candles, or null when there are too few. dir is the signal: the RSI turn, the best rule in the past test. */
+/** The reading at the last of these finished candles, or null when there are too few. dir is the page's signal. */
 function guess(candles, minutes) {
   if (candles.length < WARM_UP) return null;
   const x = indicators(candles.slice(-400));
   const i = x.c.length - 1;
   const v = votes(x, i, minutes);
   const up = chance(features(x, i), model.weights[minutes]);
-  return { dir: v.rsi, strong: strong(x, i), up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i], levels: levels(x, i) };
+  return { dir: signal(x, i), up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i], levels: levels(x, i) };
 }
 
-module.exports = { RULES, KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, chance, votes, combine, strong, guess };
+module.exports = { RULES, KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, chance, votes, combine, signal, guess };

@@ -53,6 +53,7 @@ const FTT_PAGE = `<!doctype html>
 <meta name="theme-color" content="#FBF9F6">
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <link rel="stylesheet" href="/static/site/ftt.css">
+<script defer src="/vendor/lightweight-charts.js"></script>
 <script defer src="/static/site/common.js"></script>
 <script defer src="/static/site/ftt.js"></script>
 </head>

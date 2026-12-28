@@ -1,4 +1,4 @@
-/* FTT: 5-minute predictions for BTC and ETH, when to buy, when it ends, and a log of every one. */
+/* FTT: the next 5-minute Bitcoin prediction, live candles with the bot's trade on them, and a log of every trade. */
 (function () {
   'use strict';
   const { esc, api, page } = window.OB;
@@ -23,79 +23,116 @@
   let logKey = '';
 
   page.innerHTML = `
-    <header><h1>FTT Signals</h1><nav aria-label="Choose a site"><a href="/">Tradely</a><a href="/FTT" aria-current="page">FTT</a></nav></header>
-    <div class="line"><p>5-minute predictions</p><time id="clock"></time><button type="button" id="sound" aria-pressed="${sound}"></button></div>
+    <header><h1>Bitcoin, 5 minutes</h1><nav aria-label="Choose a site"><a href="/">Tradely</a><a href="/FTT" aria-current="page">FTT</a></nav></header>
     <div id="notice" role="status"></div>
-    <div class="cards" id="cards"><p class="soft">Loading prices…</p></div>
-    <section class="log"><div class="head"><h2>Trade log</h2><div id="score"></div></div><div id="rows"></div><button type="button" class="quiet" id="more" hidden>Show older</button></section>
-    <details><summary>How it works and how often it is right</summary><div id="proof"></div></details>`;
+    <section id="now"><div class="say"><strong id="title" aria-live="polite">Loading…</strong><p id="hint"></p></div>
+      <dl><div><dt id="buyT">Next buy time</dt><dd id="buy">–</dd></div><div><dt>End time</dt><dd id="end">–</dd></div><div><dt id="countT">Decides in</dt><dd id="count">–</dd></div></dl></section>
+    <section class="live"><div class="head"><p><b id="price">–</b> <span id="clock"></span></p><button type="button" class="quiet" id="sound"></button></div><div id="chart" role="img" aria-label="Bitcoin 1-minute candles with the bot's trades"></div></section>
+    <section><div class="head"><h2>Bot trades</h2><div id="score"></div></div><div id="rows"></div><button type="button" class="quiet" id="more" hidden>Show older</button></section>
+    <section class="claude"><button type="button" class="quiet" id="ask">Ask Claude</button><div id="answer"></div></section>
+    <details><summary>How it works</summary><div id="proof"></div></details>`;
 
-  /** What one coin says right now. */
-  function read(c, t) {
-    const g = c.call && c.call.due > t ? c.call : null;
+  /** What to do right now. */
+  function read(t) {
+    const g = data.call && data.call.due > t ? data.call : null;
     const start = Math.floor(t / 60000) * 60000;
-    const next = start + 60000;
     if (g) {
-      const open = t < g.at + data.enter_ms;
-      return { g, open, dir: g.dir, strong: g.tier === 'strong', rate: g.confidence ?? c.confidence, title: `Buy ${word(g.dir)}${open ? ' now' : ''}`, buy: g.at, end: g.due, count: g.due - t, part: (t - g.at) / data.length_ms,
-        hint: open ? `${Math.ceil((g.at + data.enter_ms - t) / 1000)} seconds left to buy` : 'Running. Too late to join' };
+      const left20 = Math.ceil((g.at + data.enter_ms - t) / 1000);
+      const by = data.price ? (data.price - g.entry) * g.dir : null;
+      const live = by === null ? '' : ` Now ${by > 0 ? 'winning' : by < 0 ? 'losing' : 'level'} by ${price(Math.abs(by))}.`;
+      return { g, open: left20 > 0, dir: g.dir, title: left20 > 0 ? `Buy ${word(g.dir)} now` : `${word(g.dir)} trade running`, buy: g.at, end: g.due, count: g.due - t,
+        hint: left20 > 0 ? `${left20} seconds left to buy. ${g.confidence}% confidence.` : `Bot bought at ${price(g.entry)}.${live}` };
     }
-    const w = { dir: 0, title: 'Wait', buy: next, end: next + data.length_ms, count: next - t, part: (t - start) / 60000, hint: 'Checking the last minute…' };
-    const lv = c.levels;
-    if (!lv || !c.price || c.minute !== start) return w; // the prices below must belong to this minute
-    const d = c.price < lv.up ? 1 : c.price > lv.down ? -1 : 0;
-    if (d) return { ...w, dir: d, ready: true, title: `Get ready: ${word(d)}`, hint: `Comes if ${c.symbol} stays ${d > 0 ? 'under' : 'over'} ${price(d > 0 ? lv.up : lv.down)}` };
-    const up = c.price - lv.up < lv.down - c.price;
-    return { ...w, near: up ? 1 : -1, hint: `Next likely: ${up ? 'Up' : 'Down'}, if ${c.symbol} ${up ? `falls under ${price(lv.up)}` : `rises over ${price(lv.down)}`}` };
+    const next = start + 60000;
+    const w = { dir: 0, title: 'Wait', buy: next, end: next + data.length_ms, count: next - t, hint: 'Checking the last minute…' };
+    const lv = data.levels;
+    if (!lv || !data.price || data.minute !== start) return w; // the prices below must belong to this minute
+    const d = data.price < lv.up ? 1 : data.price > lv.down ? -1 : 0;
+    if (d) return { ...w, dir: d, ready: true, title: `Get ready: ${word(d)}`, hint: `Buy ${word(d)} comes if Bitcoin stays ${d > 0 ? 'under' : 'over'} ${price(d > 0 ? lv.up : lv.down)}.` };
+    return { ...w, levels: lv, hint: `Up if it falls under ${price(lv.up)}. Down if it rises over ${price(lv.down)}.` };
   }
 
+  const set = (id, v) => { if ($(id).textContent !== v) $(id).textContent = v; };
   function draw() {
     if (!data) return;
     const t = Date.now() + skew;
-    $('clock').textContent = `${clock(t)} India time`;
-    if (!$('cards').querySelector('article')) $('cards').innerHTML = data.coins.map(c => `<article id="${c.symbol}"><div class="coin"><h2>${c.name}</h2><b data-v="price"></b></div><div class="say" aria-live="polite"></div><p class="hint" data-v="hint"></p><dl><div><dt data-v="buyT"></dt><dd data-v="buy"></dd></div><div><dt>End time</dt><dd data-v="end"></dd></div><div><dt data-v="countT"></dt><dd data-v="count"></dd></div></dl><div class="bar"><i></i></div><div class="claude"></div></article>`).join('');
-    for (const c of data.coins) {
-      const el = $(c.symbol);
-      const r = read(c, t);
-      const set = (k, v) => { const x = el.querySelector(`[data-v="${k}"]`); if (x.textContent !== v) x.textContent = v; };
-      el.className = `${cls(r.dir)} ${r.g ? (r.strong ? 'strong' : 'normal') : r.ready ? 'ready' : ''} ${r.open ? 'open' : ''}`;
-      put(el.querySelector('.say'), `${r.dir ? `<span>${icon(r.dir)}</span>` : ''}<strong>${r.title}</strong>${r.g ? `<em>${r.strong ? 'Strong' : 'Normal'}, ${r.rate}% confidence</em>` : ''}`);
-      set('price', price(c.price));
-      set('hint', r.hint);
-      set('buyT', r.g ? 'Buy time' : 'Next buy time');
-      set('buy', clock(r.buy));
-      set('end', clock(r.end));
-      set('countT', r.g ? 'Ends in' : 'Decides in');
-      set('count', left(r.count));
-      el.querySelector('.bar i').style.width = `${Math.max(0, Math.min(100, r.part * 100))}%`;
-      const a = c.claude;
-      const END = { WIN: ' It was right.', LOSS: ' It was wrong.' };
-      put(el.querySelector('.claude'), `${a ? `<p><b>Claude at ${clock(a.at)}: ${word(a.dir)}${a.dir ? `, ${a.confidence}%, ends ${clock(a.due)}` : ''}.</b> ${esc(a.reason)}${END[a.result] || ''}</p>` : ''}<button type="button" class="quiet" data-ask="${c.symbol}" ${c.asking ? 'disabled' : ''}>${c.asking ? 'Claude is reading…' : 'Ask Claude'}</button>`);
-    }
-    const fresh = data.coins.map(c => c.call).filter(g => g && t < g.at + data.enter_ms).map(g => g.id).sort().join();
+    const r = read(t);
+    $('now').className = `${cls(r.dir)} ${r.open ? 'open' : r.g ? 'running' : r.ready ? 'ready' : ''}`;
+    put($('title'), `${r.dir ? icon(r.dir) : ''}${r.title}`);
+    set('hint', r.hint);
+    set('buyT', r.g ? 'Buy time' : 'Next buy time');
+    set('buy', clock(r.buy));
+    set('end', clock(r.end));
+    set('countT', r.g ? 'Ends in' : 'Decides in');
+    set('count', left(r.count));
+    set('price', price(data.price));
+    set('clock', `at ${clock(t)} India time`);
+    drawChart(r);
+    const a = data.claude;
+    const END = { WIN: ' It was right.', LOSS: ' It was wrong.' };
+    put($('answer'), a ? `<p><b>${clock(a.at)}: ${word(a.dir)}${a.dir ? `, ${a.confidence}%, ends ${clock(a.due)}` : ''}.</b> ${esc(a.reason)}${END[a.result] || ''}</p>` : '');
+    $('ask').disabled = data.asking;
+    set('ask', data.asking ? 'Claude is reading…' : 'Ask Claude');
+    const fresh = r.open ? r.g.id : 0;
     if (rung !== null && fresh && fresh !== rung) ring();
     if (fresh || rung === null) rung = fresh;
+  }
+
+  // ---- candles, the bot's trades and the prices that start the next one
+  const IST = 19800; // the chart prints UTC, so times are moved to India's
+  const C = { 1: '#0A7D45', '-1': '#CF1230' };
+  let ui = null;
+  function drawChart(r) {
+    if (!data.candles.length) return;
+    if (!ui) {
+      const LC = window.LightweightCharts;
+      const chart = LC.createChart($('chart'), {
+        autoSize: true, handleScroll: false, handleScale: false, layout: { background: { type: 'solid', color: '#FFFFFF' }, textColor: '#6B6259', fontFamily: '"Inter Tight", system-ui, sans-serif' },
+        grid: { vertLines: { visible: false }, horzLines: { color: '#F3EEE7' } }, rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.1, bottom: 0.1 } }, timeScale: { borderColor: '#ECE5DC', timeVisible: true, secondsVisible: false, rightOffset: 4 },
+      });
+      const series = chart.addCandlestickSeries({ borderVisible: false, upColor: C[1], wickUpColor: C[1], downColor: C[-1], wickDownColor: C[-1], priceLineColor: '#A84B00',
+        autoscaleInfoProvider: base => { // keep the lines in view, but not one so far away that it would flatten the candles
+          const b = base();
+          if (!b) return b;
+          const { minValue: low, maxValue: high } = b.priceRange;
+          const near = (ui?.lines || []).map(l => l.price).filter(v => v > low - (high - low) / 2 && v < high + (high - low) / 2);
+          b.priceRange = { minValue: Math.min(low, ...near), maxValue: Math.max(high, ...near) };
+          return b;
+        } });
+      ui = { chart, series, lines: [], drawn: [], key: '' };
+      chart.timeScale().subscribeSizeChange(() => chart.timeScale().fitContent());
+    }
+    const want = r.g ? [{ price: r.g.entry, color: C[r.g.dir], title: `Bought ${word(r.g.dir)}` }] : data.levels ? [{ price: data.levels.up, color: C[1], title: 'Up under' }, { price: data.levels.down, color: C[-1], title: 'Down over' }] : [];
+    const first = data.candles[0][0];
+    const marks = rows.filter(g => g.at / 1000 >= first).reverse().map(g => ({ time: g.at / 1000 + IST, position: g.dir > 0 ? 'belowBar' : 'aboveBar', shape: g.dir > 0 ? 'arrowUp' : 'arrowDown', color: C[g.dir], text: { WIN: '✓', LOSS: '✗' }[g.result] || (g.result ? '' : word(g.dir)) }));
+    const key = JSON.stringify([want, marks, data.candles]);
+    if (key === ui.key) return;
+    ui.key = key;
+    ui.lines = want;
+    ui.series.setData(data.candles.map(([t, open, high, low, close]) => ({ time: t + IST, open, high, low, close })));
+    ui.series.setMarkers(marks);
+    ui.drawn.forEach(l => ui.series.removePriceLine(l));
+    ui.drawn = want.map(l => ui.series.createPriceLine({ ...l, lineWidth: 2, lineStyle: r.g ? 0 : 2, axisLabelVisible: true }));
+    if (ui.first !== first) ui.chart.timeScale().fitContent();
+    ui.first = first;
   }
 
   // ---- the log
   const RES = { WIN: ['Right', 'up'], LOSS: ['Wrong', 'down'], TIE: ['Same price', ''], VOID: ['No price', ''] };
   function drawLog(l) {
     const say = s => (s.right === null ? 'none yet' : `${s.won} of ${s.won + s.lost} right (${s.right}%)`);
-    put($('score'), `<span>Today <b>${say(l.today)}</b></span><span>All <b>${say(l.all)}</b></span><span>Strong <b>${say(l.strong)}</b></span>`);
-    put($('rows'), rows.length ? `<div class="row top"><span>Date</span><span>Prediction</span><span>Buy time</span><span>End time</span><span>Entry</span><span>Exit</span><span>Result</span></div>${rows.map(g => {
+    put($('score'), `<span>Today <b>${say(l.today)}</b></span><span>All <b>${say(l.all)}</b></span>`);
+    put($('rows'), rows.length ? `<div class="row top"><span>Date</span><span>Trade</span><span>Buy time</span><span>End time</span><span>Entry</span><span>Exit</span><span>Result</span></div>${rows.map(g => {
       const [text, tone] = g.result ? RES[g.result] || RES.VOID : ['Running', ''];
-      return `<div class="row"><span class="d">${date(g.at)}</span><span class="p ${cls(g.dir)}">${icon(g.dir)}<b>${g.symbol} ${word(g.dir)}</b>${g.tier === 'strong' ? '<em>Strong</em>' : ''}</span><span class="b" data-d="${date(g.at)}">${clock(g.at)}</span><span class="e">${clock(g.due)}</span><span class="n">${price(g.entry)}</span><span class="x">${price(g.exit)}</span><b class="r ${tone}">${text}</b></div>`;
-    }).join('')}` : '<p class="soft">No prediction yet. The first one appears here by itself.</p>');
+      return `<div class="row"><span class="d">${date(g.at)}</span><span class="p ${cls(g.dir)}">${icon(g.dir)}<b>${word(g.dir)}</b></span><span class="b" data-d="${date(g.at)}">${clock(g.at)}</span><span class="e">${clock(g.due)}</span><span class="n">${price(g.entry)}</span><span class="x">${price(g.exit)}</span><b class="r ${tone}">${text}</b></div>`;
+    }).join('')}` : '<p class="soft">No trade yet. The first one appears here by itself.</p>');
     $('more').hidden = !more;
     const T = l.test;
     const day = iso => window.OB.day(iso);
     put($('proof'), `<ul>
-      <li>At the start of every minute, the page checks whether BTC or ETH has just moved unusually fast. Such moves often turn back a little, so it predicts the opposite direction for the next 5 minutes.</li>
-      <li><b>Buy</b> within 20 seconds of the buy time. The trade ends by itself at the end time, so there is nothing to sell.</li>
-      <li><b>Confidence is measured, not promised.</b> It is how often that kind of prediction was right from ${day(T.half)} to ${day(T.to)}:</li></ul>
-      <table>${T.signal.map(r => `<tr><td>${r.tier === 'strong' ? 'Strong, both coins' : `Normal, ${r.coin}`}</td><td><b>${r.right}%</b></td><td>${r.guesses.toLocaleString('en-IN')} trades</td></tr>`).join('')}</table>
-      <ul><li>You need <b>${T.break_even}%</b> to break even at an 85% payout, and 55.6% at 80%. Only strong predictions are clearly above that.</li>
-      <li>We tested 768 stricter versions to reach 80%. None got past 70% in both halves of the year.</li>
+      <li>At the start of every minute, the page checks whether Bitcoin has just moved far more than usual. Such moves often turn back a little, so the bot trades the opposite way for 5 minutes, one trade at a time.</li>
+      <li>Buy within 20 seconds. The trade ends by itself, so there is nothing to sell. The bot uses no money.</li>
+      <li><b>${T.right}% confidence</b> is how often this was right from ${day(T.half)} to ${day(T.to)}, in ${T.guesses.toLocaleString('en-IN')} trades, about ${Math.round(T.guesses / ((Date.parse(T.to) - Date.parse(T.half)) / 86400000))} a day. You need ${T.break_even}% to break even at an 85% payout, and 55.6% at 80%.</li>
       <li>Prices are Binance’s. Binomo uses its own, so the same trade can end differently there. This page is not connected to it, and RBI lists it as unauthorised.</li></ul>`);
   }
   async function loadLog() {
@@ -115,7 +152,7 @@
       const sent = Date.now();
       data = await api('/api/ftt/now');
       skew = data.now - (sent + Date.now()) / 2;
-      put($('notice'), data.error && data.coins.some(c => !c.price) ? `<p class="warn">No live price: ${esc(data.error)}. Trying again by itself.</p>` : '');
+      put($('notice'), data.error && !data.price ? `<p class="warn">No live price: ${esc(data.error)}. Trying again by itself.</p>` : '');
       const key = `${data.last.n}|${data.last.done}`;
       if (key !== logKey) { await loadLog(); logKey = key; }
     } catch (err) {
@@ -157,16 +194,13 @@
       put($('notice'), `<p class="warn">${esc(err.message)}</p>`);
     }
   });
-  $('cards').addEventListener('click', async ev => {
-    const b = ev.target.closest('[data-ask]');
-    if (!b) return;
-    b.disabled = true;
-    b.textContent = 'Claude is reading…';
+  $('ask').addEventListener('click', async () => {
+    $('ask').disabled = true;
+    set('ask', 'Claude is reading…');
     try {
-      data = await api('/api/ftt/claude', 'POST', { symbol: b.dataset.ask });
+      data = await api('/api/ftt/claude', 'POST', {});
     } catch (err) {
       put($('notice'), `<p class="warn">${esc(err.message)}</p>`);
-      document.querySelectorAll('.claude').forEach(x => { x.shown = null; });
     }
     draw();
   });

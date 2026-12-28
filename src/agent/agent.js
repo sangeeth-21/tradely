@@ -32,6 +32,7 @@ const CANDLE_WAIT = 12; // seconds after a candle closes, so its last price (quo
 const MAX_SENT = 5; // setups shown to Claude at once
 const MAX_CALLS = 80; // Claude requests a day: every candle of a session can have one
 const REVIEW_MS = 15 * 60000; // Claude looks at an open position this often
+const ENDED = { STOP: 'hit its stop', TARGET: 'hit its target', EOD: 'closed at 15:15', CLAUDE: 'closed early by Claude', MANUAL: 'closed by you', LATE: 'closed by Zerodha at the end of the day', OUTSIDE: 'closed in Kite, outside this app' };
 const LOST_MS = 60000; // an order Zerodha's book does not show after this long never arrived
 const HELD_MS = 10000; // how often we ask Zerodha whether the position is still there
 const PENDING = 'REQUESTED'; // an entry without a known result
@@ -129,6 +130,29 @@ class TradingAgent {
   reconcile() {
     const open = this.store.open();
     if (open.length) this.store.event('RESTART', `Back with ${open.length} open position${open.length === 1 ? '' : 's'}: ${open.map(t => t.label).join(', ')}`);
+    // the alert list lives in memory: put today's buys and sells back, without ringing or sending them again
+    if (!this.radar.settings.trades) return;
+    const { day } = this.clock();
+    const { alerts } = this.radar;
+    const past = this.store.trades().filter(t => t.day === day).flatMap(t => [{ t: t.opened_at, ...this.boughtNote(t) }, ...(t.status === 'CLOSED' ? [{ t: t.closed_at, ...this.soldNote(t) }] : [])]);
+    for (const a of past.sort((x, y) => x.t - y.t)) alerts.items.push({ id: alerts.nextId++, ...a });
+  }
+
+  boughtNote(t) {
+    return { symbol: t.symbol, type: `agent${t.id}in`, title: `${t.dir > 0 ? 'Bought' : 'Sold short'} ${t.label}`, text: `${t.qty} at ${t.entry} · stop ${t.stop}, target ${t.target}`, dir: t.dir };
+  }
+
+  soldNote(t) {
+    return { symbol: t.symbol, type: `agent${t.id}out`, title: `${t.label} ${ENDED[t.exit_reason]}`, text: `${t.qty} at ${t.exit} · ${t.net < 0 ? 'loss' : 'profit'} ₹${Math.abs(t.net).toFixed(2)} after charges`, dir: Math.sign(t.net) };
+  }
+
+  /** Today in rupees. profit + loss - charges = net: finished trades only. What is still held stands apart. */
+  today(a) {
+    const { day } = this.clock();
+    const done = a.closed.filter(t => getISTParts(new Date(t.closed_at)).dateStr === day);
+    const sum = (l, k) => r2(l.reduce((x, t) => x + t[k], 0));
+    const [won, lost] = [done.filter(t => t.gross > 0), done.filter(t => t.gross < 0)];
+    return { trades: a.tradesToday, finished: done.length, won: won.length, lost: lost.length, profit: sum(won, 'gross'), loss: sum(lost, 'gross'), charges: sum(done, 'charges'), net: sum(done, 'net'), held: a.open.length, held_pnl: a.unrealised };
   }
 
   async refreshAccounts() {
@@ -397,9 +421,8 @@ class TradingAgent {
     this.store.update('agent_trades', t.id, { status: 'CLOSED', exit: price, closed_at: this.now(), exit_reason: reason, last: price, ...r });
     this.base = r2((this.base || 0) + r.net);
     this.tracks.delete(t.id);
-    const words = { STOP: 'hit its stop', TARGET: 'hit its target', EOD: 'closed at 15:15', CLAUDE: 'closed early by Claude', MANUAL: 'closed by you', LATE: 'closed by Zerodha at the end of the day', OUTSIDE: 'closed in Kite, outside this app' };
-    this.store.event('EXIT', `${t.label} ${words[reason]} at ${price}. Result after estimated charges ₹${r.net}.`, { trade: t.id });
-    this.notify(t.symbol, `${t.id}out`, `${t.label} ${words[reason]}`, `Result after estimated charges ₹${r.net}`, Math.sign(r.net));
+    this.store.event('EXIT', `${t.label} ${ENDED[reason]} at ${price}. Result after estimated charges ₹${r.net}.`, { trade: t.id });
+    this.notify(this.soldNote(this.store.trade(t.id)));
     this.accountsAt = 0; // read the wallet again
     this.changed();
   }
@@ -430,8 +453,8 @@ class TradingAgent {
     else this.finish(t, reason);
   }
 
-  notify(symbol, key, title, text, dir) {
-    if (this.radar.settings.trades) this.radar.alerts.add(symbol, `agent${key}`, title, text, dir, true);
+  notify(n) {
+    if (this.radar.settings.trades) this.radar.alerts.add(n.symbol, n.type, n.title, n.text, n.dir, true);
   }
 
   /** Closes everything now: the user's button, or Claude. */
@@ -718,7 +741,7 @@ class TradingAgent {
     this.track(tradeId).heldAt = this.now(); // Zerodha's position list can lag behind a fresh buy
     const word = t.dir > 0 ? 'Bought' : 'Sold short';
     this.store.event('ENTRY', `${word} ${o.filled} ${t.label} at ${o.price}${o.filled < row.qty ? ` (asked for ${row.qty})` : ''}. Stop ${stop}, target ${target}.`, { trade: tradeId });
-    this.notify(t.symbol, `${tradeId}in`, `${word} ${t.label}`, `${o.filled} at ${o.price} · stop ${stop}, target ${target}`, t.dir);
+    this.notify(this.boughtNote(this.store.trade(tradeId)));
     await this.sendExit(this.store.trade(tradeId), 'STOP', stop);
     this.changed();
     return tradeId;
@@ -759,6 +782,7 @@ class TradingAgent {
       market: { open: m.open, phase: m.phase, next: m.nextEventMs, countdown: m.countdownText, hours: '09:15 to 15:30', entries: '09:30 to 14:45', flat_by: '15:15', holidays: [...NSE_HOLIDAYS].filter(d => d >= day).slice(0, 4) },
       accounts: { claude: this.claudeAccount || null, zerodha: { connected: this.live(), sample: this.radar.sample, funds: this.funds || null, orders_allowed: Boolean(this.ordersAllowed), developer: { configured: this.kite.configured, connected: this.kite.connected, user: this.kite.connected ? this.kite.session.name : null, ip: process.env.KITE_STATIC_IP || null }, approval_url: this.approvalUrl || null } },
       account: { capital: start, equity: a.equity, cash: a.cash, realised: a.realised, unrealised: a.unrealised, day: a.dayPnl, week: a.weekPnl, trades_today: a.tradesToday, losses_in_row: a.lossesInRow },
+      today: this.today(a),
       stats: { closed: closed.length, win_rate: closed.length ? Math.round((wins.length / closed.length) * 1000) / 10 : null, profit_factor: lost > 0 ? r2(sum(wins, 'net') / lost) : null, charges: sum(closed, 'charges'), expectancy: closed.length ? r2(a.realised / closed.length) : null, drawdown: r2(drawdown), curve },
       limits: { risk: r2((a.equity * this.settings.risk_pct) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
       open: a.open.map(t => ({ ...t, pnl: this.unrealised(t) })), orders: this.orders(), settings: this.settings, margin_example: marginExample(this.settings, day, a.equity), models: claude.MODELS, ranges: LIMITS,

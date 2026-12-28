@@ -35,7 +35,7 @@ class Alerts {
     this.lastSent.set(key, t);
     const item = { id: this.nextId++, t, symbol, type, title, text, dir };
     this.items.push(item);
-    if (this.items.length > 300) this.items.shift();
+    if (this.items.length > 300) this.items.splice(Math.max(0, this.items.findIndex(x => !/^(agent|trouble)/.test(x.type))), 1);
     this.onAlert(item);
     if (cfg.telegram_token && cfg.telegram_chat) this.telegram(`${title}\n${text}`, cfg);
     return item;
@@ -56,8 +56,12 @@ class Alerts {
     }
   }
 
-  since(id) {
-    return this.items.filter(x => x.id > id);
+  /** The latest buys and sells and the latest of the rest: a busy market must not push the trades out. */
+  since(id, n = 60) {
+    const fresh = this.items.filter(x => x.id > id);
+    const trade = x => /^(agent|trouble)/.test(x.type);
+    const keep = new Set([...fresh.filter(trade).slice(-n), ...fresh.filter(x => !trade(x)).slice(-n)]);
+    return fresh.filter(x => keep.has(x));
   }
 
   /** results: Map of analyses. isOpen(kind): only an exchange that is trading raises alerts. */

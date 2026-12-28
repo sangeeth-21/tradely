@@ -84,3 +84,15 @@ body:not(.rail-expanded) .rail-badge { position: absolute; top: -2px; right: -2p
   body.has-ob-rail .rail-badge { position: static; margin: 0; }
   .alert-panel { left: 12px; bottom: calc(92px + env(safe-area-inset-bottom)); max-height: 60dvh; }
 }
+
+/* alerts in two sections: side by side, or as two tabs on a phone */
+.alert-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
+.alert-cols > section { min-width: 0; } .alert-cols h3 { margin: 0 0 6px; font-size: 13px; }
+.alert-panel em { font-style: normal; font-weight: 500; opacity: .6; } .alert-tabs { display: none; }
+.alert i { display: inline-block; margin-right: 6px; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-style: normal; } .alert i.buy { background: #DDF4EB; color: #0B6B4A; } .alert i.sell { background: #FCE4E4; color: #A32020; }
+@media (min-width: 761px) { .alert-panel { width: min(720px, calc(100vw - 40px)) !important; } }
+@media (max-width: 760px) {
+  .alert-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+  .alert-tabs button { min-height: 44px; border: 1px solid #D9DCE3; border-radius: 99px; background: #fff; color: inherit; font: inherit; font-weight: 600; cursor: pointer; } .alert-tabs button[aria-pressed="true"] { background: #14161C; color: #fff; }
+  .alert-cols { grid-template-columns: 1fr; } .alert-cols > section:not(.on), .alert-cols h3 { display: none; }
+}

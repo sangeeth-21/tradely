@@ -19,7 +19,7 @@
 
   /** Draws into el. onChange runs after the user switched the trader or saved the margins. */
   function mount(el, { onChange = () => {} } = {}) {
-    el.innerHTML = `<div id="hAllow"></div><div class="hero-grid">
+    el.innerHTML = `<section class="today" id="hDay" aria-label="Today"></section><div id="hAllow"></div><div class="hero-grid">
       <section class="hero" aria-label="AI Trader">
         <p class="hero-title" id="hTitle">Loading…</p>
         <p class="hero-clock num" id="hClock" role="timer" aria-live="off">--:--:--</p>
@@ -40,7 +40,7 @@
           <div class="wallet-row" id="hFunds"></div></section>
       </div></div>
       <section class="panel fills"><header><h2>Buys and sells</h2><span class="tag g">Real money</span><a class="link" href="/app/trader#history">All trades</a></header>
-        <div class="wallet-row" id="hToday"></div><div id="hHold"></div><div id="hFills"></div><p class="note" id="hSkills"></p></section>`;
+        <div id="hHold"></div><div id="hFills"></div><p class="note" id="hSkills"></p></section>`;
     const $ = id => el.querySelector(`#${id}`);
     const form = $('hForm');
     let s = null;
@@ -87,7 +87,16 @@
       $('hAsOf').textContent = f ? `Updated ${time(f.at)}` : '';
       $('hRealNote').innerHTML = f ? 'available. The AI Trader buys with this money.' : a.zerodha.connected ? 'Zerodha has not sent it yet.' : '<a class="btn small main" href="/app/settings">Log in with Zerodha</a>';
       $('hFunds').innerHTML = f ? cells([['Cash', rs(f.cash)], ['Opening', rs(f.opening)], ['Used today', rs(f.used)]]) : '';
-      $('hToday').innerHTML = cells([['Today', pl(p.day)], ['All trades', pl(p.realised + p.unrealised)], ['Trades today', `${p.trades_today} of ${c.max_trades}`]]);
+      const d = s.today;
+      const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+      const card = (cls, k, v, note) => `<div class="${cls}"><span>${k}</span><b>${v}</b><small>${note}</small></div>`;
+      $('hDay').innerHTML = [
+        card(`net ${d.net > 0 ? 'good' : d.net < 0 ? 'poor' : ''}`, 'Today’s result', pl(d.net), `${d.finished ? 'After tax and charges' : 'No finished trade yet'}${d.held ? `<br>${n(d.held, 'stock')} still held: ${pl(d.held_pnl)}` : ''}`),
+        card('', 'Trades today', `${d.trades} <i>of ${c.max_trades}</i>`, `${d.finished} finished, ${d.held} held`),
+        card('', 'Profit', `<span class="up">+${rs(d.profit)}</span>`, n(d.won, 'trade')),
+        card('', 'Loss', `<span class="${d.loss ? 'down' : ''}">${rs(d.loss)}</span>`, n(d.lost, 'trade')),
+        card('', 'Tax and charges', d.charges ? `−${rs(d.charges)}` : rs(0), 'STT, GST, brokerage and fees, estimated'),
+      ].join('');
       $('hHold').innerHTML = s.open.map(t => `<div class="hold"><div><span class="muted">Holding now</span><b>${esc(t.label)}</b><small>${inr(t.qty, 0)} ${t.dir > 0 ? 'bought' : 'sold short'} at ${rs(t.entry)}</small></div><div><span class="muted">Price now</span><b>${rs(t.last)}</b><small>${pl(t.pnl)} after charges</small></div><div><span class="muted">${t.dir > 0 ? 'Sells' : 'Buys back'} by itself at</span><b><span class="up">${rs(t.target)}</span> or <span class="down">${rs(t.stop)}</span></b><small>checked every 2 seconds</small></div></div>`).join('');
       $('hFills').innerHTML = s.orders.length
         ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}</small></span><span class="why">${WHY[o.purpose] || ''}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`

@@ -176,3 +176,13 @@ body.ob-page { box-sizing: border-box; height: 100dvh; min-height: 0; overflow: 
 @media (max-width: 1000px) { .hero-grid { grid-template-columns: minmax(0, 1fr); } .hero { min-height: 0; } }
 @media (max-width: 420px) { .step { padding: 0 12px; font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .hero { transition: none; } }
+
+/* today's result, the first thing on Home */
+.today { display: grid; grid-template-columns: 1.5fr repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.today:empty { display: none; }
+.today > div { min-width: 0; padding: 14px 18px; border: 1px solid var(--hair); border-radius: 22px; background: #fff; box-shadow: var(--lift); }
+.today > div > * { display: block; } .today > div > span { font-size: 13px; font-weight: 600; } .today small { font-size: 12px; opacity: .75; }
+.today b { font-size: 23px; font-weight: 800; line-height: 1.35; letter-spacing: -.01em; overflow-wrap: anywhere; } .today b i { font-size: 13px; font-style: normal; font-weight: 500; opacity: .7; }
+.today .net b { font-size: 34px; line-height: 1.2; } .today .good { background: #E9F8F2; border-color: #BFE0D3; } .today .poor { background: #FDEFEF; border-color: #F2CFCF; }
+@media (max-width: 1000px) { .today { grid-template-columns: repeat(2, minmax(0, 1fr)); } .today .net { grid-column: 1 / -1; } }
+@media (max-width: 600px) { .today { gap: 8px; } .today > div { padding: 11px 14px; border-radius: 18px; } .today b { font-size: 20px; } }

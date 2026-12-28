@@ -25,6 +25,8 @@
   toast.hidden = true;
   document.body.append(toast);
 
+  const isTrade = a => /^(agent|trouble)/.test(a.type);
+  let side = pref('ob_alert_side', 'trades'); // the section a phone shows; a wide screen shows both
   let items = [];
   let last = null;
   let toastTimer;
@@ -38,11 +40,14 @@
     btn.setAttribute('aria-label', unread ? `Alerts, ${unread} new` : 'Alerts');
     if (panel.hidden) return;
     const clock = t => new Date(t).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
-    panel.innerHTML = `<header><h2>Alerts</h2><a href="/app/settings#alertsSection">Settings</a></header>${
-      items.length
-        ? items.slice().reverse().map(a => `<${a.symbol === 'TEST' ? 'div' : `a href="/app/charts?s=${encodeURIComponent(a.symbol)}"`} class="alert ${a.dir > 0 ? 'bull' : a.dir < 0 ? 'bear' : ''}"><span><b>${esc(a.title)}</b><time>${clock(a.t)}</time></span><small>${esc(a.text)}</small></${a.symbol === 'TEST' ? 'div' : 'a'}>`).join('')
-        : '<p>No alerts yet. They appear while the market is open, when a strong stock enters its zone or the AI Trader buys or sells.</p>'
-    }`;
+    const row = a => `<${a.symbol === 'TEST' ? 'div' : `a href="/app/charts?s=${encodeURIComponent(a.symbol)}"`} class="alert ${a.dir > 0 ? 'bull' : a.dir < 0 ? 'bear' : ''}"><span><b>${/^agent\d+(in|out)$/.test(a.type) ? `<i class="${a.type.endsWith('in') ? 'buy' : 'sell'}">${a.type.endsWith('in') ? 'Buy' : 'Sell'}</i>` : ''}${esc(a.title)}</b><time>${clock(a.t)}</time></span><small>${esc(a.text)}</small></${a.symbol === 'TEST' ? 'div' : 'a'}>`;
+    const all = items.slice().reverse();
+    const part = (id, title, list, none) => `<section data-side="${id}"${side === id ? ' class="on"' : ''}><h3>${title} <em>${list.length}</em></h3>${list.map(row).join('') || `<p>${none}</p>`}</section>`;
+    const tab = (id, title, list) => `<button type="button" data-tab-side="${id}" aria-pressed="${side === id}">${title} <em>${list.length}</em></button>`;
+    const [trades, rest] = [all.filter(isTrade), all.filter(a => !isTrade(a))];
+    panel.innerHTML = `<header><h2>Alerts</h2><a href="/app/settings#alertsSection">Settings</a></header>
+      <div class="alert-tabs">${tab('trades', 'Buy and sell', trades)}${tab('rest', 'Market alerts', rest)}</div>
+      <div class="alert-cols">${part('trades', 'Buy and sell', trades, 'No buys or sells today.')}${part('rest', 'Market alerts', rest, 'No market alerts yet. They appear when a strong stock enters its zone.')}</div>`;
   }
 
   let audio;
@@ -95,8 +100,11 @@
       const first = last === null;
       last = d.last_id;
       if (d.items.length) {
-        items = [...items, ...d.items].slice(-60);
-        if (!first) announce(d.items);
+        const both = [...items, ...d.items];
+        const keep = new Set([...both.filter(isTrade).slice(-60), ...both.filter(a => !isTrade(a)).slice(-60)]);
+        items = both.filter(a => keep.has(a));
+        const fresh = d.items.filter(a => a.t > Date.now() - 300000); // after a restart the server sends today's trades again
+        if (!first && fresh.length) announce(fresh);
       }
       draw();
     } catch { /* the page itself reports a server that is down */ }
@@ -107,6 +115,14 @@
     panel.hidden = !panel.hidden;
     btn.setAttribute('aria-expanded', String(!panel.hidden));
     if (!panel.hidden) save('ob_alert_seen', Date.now());
+    draw();
+  });
+  panel.addEventListener('click', ev => {
+    const t = ev.target.closest('[data-tab-side]');
+    if (!t) return;
+    ev.stopPropagation(); // redrawing removes the button, so the page would take this for a click outside
+    side = t.dataset.tabSide;
+    save('ob_alert_side', side);
     draw();
   });
   document.addEventListener('click', ev => { if (!panel.hidden && !panel.contains(ev.target) && !btn.contains(ev.target)) close(); });

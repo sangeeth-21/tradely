@@ -613,6 +613,28 @@ test('cheapest first: many shares of a low price, and never one share that costs
   assert.throws(() => x.agent.updateSettings({ prefer: 'big' }), e => e.status === 400);
 });
 
+test('today: profit, loss, tax and result add up, and a restart keeps the buys and sells in the alerts', async t => {
+  const x = many(t, ['A', 'B', 'C']);
+  await x.step('10:00');
+  Object.assign(x.prices, { A: 106, B: 96 });
+  x.setups = [];
+  await x.step('10:02');
+  const { today: d } = x.agent.status();
+  assert.deepEqual([d.trades, d.finished, d.won, d.lost, d.held], [3, 2, 1, 1, 1]);
+  assert.ok(d.profit > 0 && d.loss < 0 && d.charges > 0);
+  assert.equal(Math.round((d.profit + d.loss - d.charges) * 100), Math.round(d.net * 100));
+  const { alerts } = x.radar;
+  const before = alerts.items.map(a => [a.type, a.title, a.text, a.dir]);
+  assert.equal(before.length, 5);
+  alerts.items = [];
+  let sent = 0;
+  alerts.onAlert = () => sent++;
+  x.agent.reconcile();
+  assert.deepEqual([alerts.items.map(a => [a.type, a.title, a.text, a.dir]).sort(), sent], [before.sort(), 0]);
+  for (let i = 0; i < 400; i++) alerts.add('X', 'zone', 'z', '', 0, true);
+  assert.equal(alerts.since(0).filter(a => a.type.startsWith('agent')).length, 5, 'market alerts never push the trades out');
+});
+
 test('after a restart with a stock held, the wallet still counts money added today', async t => {
   const x = many(t, ['A']);
   await x.step('10:00');

@@ -24,7 +24,7 @@ function mountRadar(app, radar) {
   app.get('/api/radar/chart/:symbol', wrap(req => radar.chart(req.params.symbol, req.query)));
   app.get('/api/radar/options/:symbol', wrap(req => radar.options(req.params.symbol, String(req.query.expiry || ''))));
 
-  app.get('/api/radar/alerts', wrap(req => ({ items: radar.alerts.since(Number(req.query.since) || 0).slice(-60), last_id: radar.alerts.nextId - 1 })));
+  app.get('/api/radar/alerts', wrap(req => ({ items: radar.alerts.since(Number(req.query.since) || 0), last_id: radar.alerts.nextId - 1 })));
   app.post('/api/radar/alerts/test', wrap(async () => {
     const a = radar.alerts.add('TEST', 'test', 'Test alert', 'Alerts are working.', 1, true);
     return { ok: true, id: a.id };

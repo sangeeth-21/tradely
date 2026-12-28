@@ -11,6 +11,7 @@ const { Ftt, SKILLS } = require('../src/ftt');
 const { Feed } = require('../src/ftt/feed');
 const { KEYS, WARM_UP, guess, combine } = require('../src/ftt/rules');
 const results = require('../src/ftt/results.json');
+const model = require('../src/ftt/model.json');
 
 const T0 = Date.parse('2026-12-27T11:00:00+05:30'); // a Sunday: crypto never closes
 /** A pretend Binance: each minute's close comes from x.path(minute), and prices from x.ltp. */
@@ -36,24 +37,26 @@ function rig(t, { answer = { call: 'UP', confidence: 90, reason: 'Leans up', aga
   return Object.assign(x, { svc, ftt });
 }
 
-test('FTT rules: only finished candles count, and the signal is the turn after an extreme move', () => {
-  const list = step => { let c = 100; return Array.from({ length: 120 }, (_, i) => { const o = c; c += step(i); return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }); };
-  assert.equal(guess(list(() => 0).slice(0, WARM_UP - 1), 5), null);
-  const up = guess(list(() => 0.3), 5);
-  assert.deepEqual(Object.keys(up.votes), KEYS);
-  assert.deepEqual([up.votes.trend, up.votes.rsi, up.dir], [1, -1, -1]);
-  assert.equal(guess(list(() => -0.3), 5).dir, 1);
-  assert.equal(guess(list(i => (i % 2 ? 0.3 : -0.3)), 5).dir, 0);
+test('FTT rules: a reading uses only the candles given, and all strategies are weighed into one push', () => {
+  const list = step => { let c = 100; return Array.from({ length: 200 }, (_, i) => { const o = c; c += step(i); return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }); };
+  assert.equal(guess(list(() => 0).slice(0, WARM_UP - 1)), null);
+  const calm = guess(list(i => (i % 2 ? 0.3 : -0.3)));
+  assert.deepEqual([Object.keys(calm.votes), calm.dir], [KEYS, 0]);
+  const moved = sign => guess(Array.from({ length: 200 }, (_, i) => { const [o, c] = [slide(sign)(i - 200), slide(sign)(i - 199)]; return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }));
+  assert.deepEqual([moved(-1).dir, moved(1).dir], [1, -1], 'a long one-way move is expected to turn back a little');
+  assert.ok(moved(-1).push >= 1 && moved(1).push <= -1);
+  assert.equal(guess(list(() => 0)).dir, 0, 'a flat price is no error');
   const v = Object.fromEntries(KEYS.map(k => [k, 0]));
   assert.deepEqual([combine({ ...v, trend: 1 }), combine({ ...v, trend: 1, adx: 1 })], [0, 1]);
 });
 
 test('FTT past test: what the page and the skills say about it is true', () => {
-  const { right, first, guesses } = results.signal;
-  assert.ok(right > results.break_even && first > results.break_even && right < 56 && guesses > 1000);
-  for (const r of results.rows) assert.ok(r.right < results.break_even, r.rule);
+  const { right, chosen, guesses } = results.signal;
+  assert.ok(right > results.break_even && chosen > results.break_even && right <= 57 && guesses > 3000);
+  for (const r of results.rows) assert.ok(r.right < right, r.rule);
+  assert.ok(model.learned_to === results.chosen_from && results.chosen_from < results.from, 'measured on months it did not learn from');
   const skill = fs.readFileSync(path.join(__dirname, '../.claude/skills/ftt-rules/SKILL.md'), 'utf8');
-  for (const v of [right, ...['rsi', 'model', 'bollinger', 'together'].map(k => results.rows.find(r => r.rule === k).right)]) assert.ok(skill.includes(`| ${v}% |`), String(v));
+  for (const v of [right, ...['rsi', 'bollinger', 'together'].map(k => results.rows.find(r => r.rule === k).right)]) assert.ok(skill.includes(`| ${v}% |`), String(v));
 });
 
 test('FTT feed: loads once, then only the new minute, starts again after a hole, and reads every 2 seconds only while somebody looks', async t => {
@@ -68,36 +71,27 @@ test('FTT feed: loads once, then only the new minute, starts again after a hole,
   x.ftt.view();
   x.ltp = 101;
   await x.go(2000);
-  assert.deepEqual([x.calls, x.ftt.price(), x.ftt.view().candles.length, x.ftt.view().candles.at(-1)[4]], [3, 101, 45, 101], 'the forming candle moves with the price');
+  assert.deepEqual([x.calls, x.ftt.price(), x.ftt.view().candles.length, x.ftt.view().candles.at(-1)[4]], [3, 101, 90, 101], 'the forming candle moves with the price');
+  assert.equal(typeof x.ftt.view().push, 'number', 'what the bot would do if the minute ended now');
   x.down = true;
   await x.go(20000);
   assert.match(x.ftt.view().error, /503/);
-  assert.equal(x.ftt.price(), null, 'an old price is not shown as live');
+  assert.deepEqual([x.ftt.price(), x.ftt.view().push], [null, null], 'an old price is not shown as live');
   x.down = false;
   await x.go(500 * 60000);
   const list = x.ftt.feed.candles;
   assert.ok(list.length === 400 && list.every((c, i) => !i || c.t - list[i - 1].t === 60));
 });
 
-test('FTT scale: a close just past each price gives exactly that signal', () => {
-  const walk = f => { let c = 100; return Array.from({ length: 120 }, (_, i) => { const o = c; c += f(i); return { t: i * 60, o, h: Math.max(o, c) + 0.1, l: Math.min(o, c) - 0.1, c }; }); };
-  for (const list of [walk(i => Math.sin(i / 3)), walk(() => -0.3), walk(() => 0.3)]) {
-    const { up, down } = guess(list, 5).levels;
-    const after = c => guess([...list, { t: 7200, o: c, h: c, l: c, c }], 5).dir;
-    assert.ok(up < down);
-    assert.deepEqual([after(up - 0.001), after(up + 0.001), after(down - 0.001), after(down + 0.001)], [1, 0, 0, -1]);
-  }
-});
-
-const fall = by => m => (m < -20 ? 100 + Math.sin(m / 3) : 100 - (m + 20) * by); // a steady fall in the last 20 minutes
+const slide = sign => m => 100 + Math.sin(m) * 0.3 + (m > -25 ? sign * (m + 25) * 0.2 : 0); // a long one-way move in the last 25 minutes
 
 test('FTT bot: one trade at a time, bought at the live price, scored at its end, none when too late', async t => {
   const x = rig(t);
-  x.path = fall(0.5);
-  x.ltp = 90;
+  x.path = slide(-1);
+  x.ltp = 99;
   await x.go(0);
   const g = x.ftt.view().call;
-  assert.deepEqual([g.dir, g.at, g.due, g.entry, g.confidence], [1, T0, T0 + 300000, 90, results.signal.right]);
+  assert.deepEqual([g.dir, g.at, g.due, g.entry, g.confidence], [1, T0, T0 + 300000, 99, results.signal.right]);
   for (let i = 0; i < 4; i++) await x.go(60000);
   assert.equal(x.ftt.log().list.length, 1, 'the signal goes on, but one trade is running');
   await x.go(60000);
@@ -134,7 +128,7 @@ test('FTT Claude: gets the four skills and numbers only, its confidence is cappe
   await assert.rejects(x.ftt.consult(), /No fresh price/);
   await x.go(0);
   const v = await x.ftt.consult();
-  assert.deepEqual([v.claude.dir, v.claude.confidence, v.asking, v.claude.due], [1, 56, false, T0 + 360000]);
+  assert.deepEqual([v.claude.dir, v.claude.confidence, v.asking, v.claude.due], [1, 57, false, T0 + 360000]);
   const [q] = x.asked;
   assert.equal(SKILLS.length, 4);
   for (const s of SKILLS) assert.ok(q.system.includes(`<skill name="${s}">`), s);

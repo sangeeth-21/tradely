@@ -50,7 +50,7 @@ const FTT_PAGE = `<!doctype html>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="FTT Signals">
-<meta name="theme-color" content="#FBF9F6">
+<meta name="theme-color" content="#FF8A00">
 <link rel="stylesheet" href="/vendor/fonts.css?v=2">
 <link rel="stylesheet" href="/static/site/ftt.css">
 <script defer src="/vendor/lightweight-charts.js"></script>

@@ -6,12 +6,9 @@
  */
 const model = require('./model.json');
 
-const MINUTES = [5]; // counted on 1-minute candles
 const PAYOUT = 0.85; // won per ₹1 on a right guess; a wrong one loses the ₹1
 const BREAK_EVEN = Math.round(1000 / (1 + PAYOUT)) / 10; // percent of guesses that must be right
-const WARM_UP = 60; // candles before the first guess
-const LOW = 20; // the signal's RSI limit, and 100 less this on the other side
-const DEAD_BAND = 0.02; // the model passes when it is this close to 50:50
+const WARM_UP = 120; // candles before the first guess
 
 const RULES = {
   trend: { name: 'Trend', from: 'binary_options_bot', how: 'The 9-candle average is above the 21-candle one and the price is above both, or the reverse.' },
@@ -21,7 +18,6 @@ const RULES = {
   combo: { name: 'Average, RSI and MACD', from: 'binary_options_bot', how: 'All three point the same way.' },
   rsi: { name: 'RSI turn', from: 'binary_options_bot', how: 'RSI under 30 may bounce up, over 70 may fall back.' },
   rsi_ema: { name: 'RSI with average', from: 'chfjpy_bot', how: 'RSI under 30 while the price is above its average, or the reverse. It almost never happens.' },
-  model: { name: 'Learned model', from: 'RNN-stocks-prediction', how: 'A small model trained on older Bitcoin candles. It passes when it is close to 50:50.' },
 };
 const KEYS = Object.keys(RULES);
 
@@ -66,8 +62,6 @@ function indicators(candles) {
     return (h + l) / 2;
   };
   const [fast, base] = [new Float64Array(n), new Float64Array(n)];
-  const rsi5 = new Float64Array(n).fill(50); // the same RSI on finished 5-minute candles
-  let [u5, d5, last5] = [0, 0, null];
   for (let i = 0; i < n; i++) {
     const from = Math.max(0, i - 19);
     let s = 0;
@@ -76,40 +70,47 @@ function indicators(candles) {
     let v = 0;
     for (let j = from; j <= i; j++) v += (c[j] - sma[i]) ** 2;
     sd[i] = Math.sqrt(v / (i - from + 1));
-    rsi5[i] = i ? rsi5[i - 1] : 50;
-    if ((candles[i].t + 60) % 300 === 0) {
-      const by = last5 === null ? 0 : c[i] - last5;
-      u5 += (Math.max(by, 0) - u5) / 14;
-      d5 += (Math.max(-by, 0) - d5) / 14;
-      last5 = c[i];
-      if (u5 + d5) rsi5[i] = (100 * u5) / (u5 + d5);
-    }
     fast[i] = mid(i, 9);
     base[i] = mid(i, 26);
   }
-  return { c, up, down, rsi, rsi5, atr, plus, minus, adx, macd, signal, sma, sd, fast, base, e9: ema(c, 9), e14: ema(c, 14), e21: ema(c, 21) };
+  return { bars: candles, c, rsi, atr, usual: ema(Array.from(atr), 60), plus, minus, adx, macd, signal, sma, sd, fast, base, e9: ema(c, 9), e14: ema(c, 14), e21: ema(c, 21) };
 }
 
-/** What the model looks at, each in units of the coin's own usual move. */
+/** Everything the strategies look at, as numbers in units of Bitcoin's own usual move. */
 function features(x, i) {
+  const { c, bars } = x;
   const a = x.atr[i] || 1e-9;
-  const cap = v => Math.max(-4, Math.min(4, v));
+  const b = bars[i];
+  const ago = k => (c[i] - c[i - k]) / a / Math.sqrt(k);
+  const place = k => { // where the close is between the lowest and highest price of k candles, -1 to 1
+    let [h, l] = [-Infinity, Infinity];
+    for (let j = i - k + 1; j <= i; j++) { if (bars[j].h > h) h = bars[j].h; if (bars[j].l < l) l = bars[j].l; }
+    return h > l ? (2 * (c[i] - l)) / (h - l) - 1 : 0;
+  };
+  const di = x.plus[i] + x.minus[i];
   return [
-    (x.c[i] - x.c[i - 1]) / a, (x.c[i] - x.c[i - 3]) / a / 2, (x.c[i] - x.c[i - 6]) / a / 3, (x.c[i] - x.c[i - 12]) / a / 4, (x.rsi[i] - 50) / 20,
-    (x.c[i] - x.e9[i]) / a, (x.e9[i] - x.e21[i]) / a, (x.c[i] - x.sma[i]) / (2 * x.sd[i] || a), (x.macd[i] - x.signal[i]) / a, x.plus[i] + x.minus[i] ? (x.plus[i] - x.minus[i]) / (x.plus[i] + x.minus[i]) : 0,
-  ].map(cap);
+    ago(1), ago(2), ago(3), ago(5), ago(10), ago(15), ago(30), ago(60), (x.rsi[i] - 50) / 12, (c[i] - x.sma[i]) / (x.sd[i] || a), (c[i] - x.e9[i]) / a, (x.e9[i] - x.e21[i]) / a,
+    (x.macd[i] - x.signal[i]) / a, (c[i] - x.fast[i]) / a, (c[i] - x.base[i]) / a / 2, di ? (3 * (x.plus[i] - x.minus[i])) / di : 0, b.h > b.l ? (1.5 * (b.c - b.o)) / (b.h - b.l) : 0, 1.5 * place(1), 1.5 * place(5), 1.5 * place(30), 1.5 * place(60),
+  ];
 }
-const sigmoid = z => 1 / (1 + Math.exp(-z));
-/** The model's chance of a higher price. weights: one per feature, then the constant. */
-const chance = (f, w) => sigmoid(f.reduce((s, v, j) => s + v * w[j], w[f.length]));
+/** Each reading four ways, so that an extreme one can count differently from a mild one. */
+function spread(f) {
+  const out = [];
+  for (const raw of f) {
+    const v = Math.max(-4, Math.min(4, raw));
+    out.push(v, v ** 3 / 16, Math.max(v - 1.5, 0), Math.min(v + 1.5, 0));
+  }
+  out.push(1);
+  return out;
+}
+/** All strategies weighed together: above 0 leans up, below 0 leans down. The weights were learned from older prices. */
+const lean = (x, i, w = model.weights) => { const z = spread(features(x, i)); let s = 0; for (let j = 0; j < z.length; j++) s += z[j] * w[j]; return s; };
 
 /** Each rule's guess at candle i: 1 up, -1 down, 0 pass. */
-function votes(x, i, minutes, weights = model.weights) {
+function votes(x, i) {
   const { c, rsi, e9, e14, e21, sma, sd, adx, plus, minus, macd, signal, fast, base } = x;
   const p = c[i];
   const both = (a, b) => (a && b > 0 ? 1 : 0);
-  const w = weights[minutes];
-  const up = w ? chance(features(x, i), w) : 0.5;
   return {
     trend: both(p > e9[i], e9[i] - e21[i]) - both(p < e9[i], e21[i] - e9[i]),
     adx: adx[i] > 25 ? Math.sign(plus[i] - minus[i]) : 0,
@@ -118,7 +119,6 @@ function votes(x, i, minutes, weights = model.weights) {
     combo: p > sma[i] && rsi[i] > 50 && macd[i] > signal[i] ? 1 : p < sma[i] && rsi[i] < 50 && macd[i] < signal[i] ? -1 : 0,
     rsi: rsi[i] < 30 ? 1 : rsi[i] > 70 ? -1 : 0,
     rsi_ema: rsi[i] < 30 && p > e14[i] ? 1 : rsi[i] > 70 && p < e14[i] ? -1 : 0,
-    model: Math.abs(up - 0.5) > DEAD_BAND ? Math.sign(up - 0.5) : 0,
   };
 }
 
@@ -128,30 +128,13 @@ function combine(v) {
   return Math.abs(sum) >= 2 ? Math.sign(sum) : 0;
 }
 
-/**
- * The page's signal: after a fall or rise far outside the usual (RSI under 20 or over 80), the price is guessed to turn back.
- * The limit was chosen on the first half of the test year only.
- */
-const signal = (x, i) => (x.rsi[i] < LOW ? 1 : x.rsi[i] > 100 - LOW ? -1 : 0);
-
-/** The prices the next 1-minute candle must close under (Up signal) or over (Down signal). */
-function levels(x, i) {
-  const [u, d] = [x.up[i] * 13, x.down[i] * 13];
-  const at = ratio => { // where up / down equals the ratio: by a fall, or by a rise when it is already below
-    const fall = u / ratio - d;
-    return x.c[i] + (fall >= 0 ? -fall : d * ratio - u);
-  };
-  return { up: at(LOW / (100 - LOW)), down: at((100 - LOW) / LOW) };
-}
-
-/** The reading at the last of these finished candles, or null when there are too few. dir is the page's signal. */
-function guess(candles, minutes) {
+/** The reading at the last of these candles, or null when there are too few. push: 1 or more starts an Up trade, -1 or less a Down trade. */
+function guess(candles) {
   if (candles.length < WARM_UP) return null;
   const x = indicators(candles.slice(-400));
   const i = x.c.length - 1;
-  const v = votes(x, i, minutes);
-  const up = chance(features(x, i), model.weights[minutes]);
-  return { dir: signal(x, i), up: Math.round(up * 1000) / 10, together: combine(v), votes: v, price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i], levels: levels(x, i) };
+  const push = lean(x, i) / model.limit;
+  return { dir: Math.abs(push) >= 1 ? Math.sign(push) : 0, push: Math.round(push * 100) / 100, votes: votes(x, i), price: x.c[i], t: candles[candles.length - 1].t, rsi: Math.round(x.rsi[i] * 10) / 10, adx: Math.round(x.adx[i]), atr: x.atr[i] };
 }
 
-module.exports = { RULES, KEYS, MINUTES, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, chance, votes, combine, signal, guess };
+module.exports = { RULES, KEYS, PAYOUT, BREAK_EVEN, WARM_UP, indicators, features, spread, lean, votes, combine, guess };

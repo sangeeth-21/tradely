@@ -13,7 +13,7 @@ description: When a Bitcoin up/down guess starts and ends, and how delay, payout
 # What the test does not show
 
 - Buying a full minute late cut the 5-minute result by about one point, which is most of the signal's lead over break-even.
-- At an 80% payout the needed rate is 55.6%. The signal, at 55.3%, just misses it.
+- At an 80% payout the needed rate is 55.6%. The signal, at 56%, is barely past it.
 - Other platforms use their own price, not Binance's. The result there is unknown.
 - Bitcoin trades day and night, so a signal can come at any hour.
-- A sudden news move can keep RSI under 20 or over 80 for a long time. The signal then loses several times in a row.
+- A sudden news move can run one way for a long time. The signal then loses several times in a row.

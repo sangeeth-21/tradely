@@ -1,85 +1,80 @@
 {
- "from": "2025-12-28",
- "half": "2026-06-29",
+ "learned_from": "2023-01-01",
+ "chosen_from": "2025-07-01",
+ "from": "2026-03-01",
  "to": "2026-12-27",
  "payout": 0.85,
  "break_even": 54.1,
  "signal": {
-  "first": 58,
-  "guesses": 1647,
-  "right": 55.3,
-  "per100": 2.3
+  "guesses": 6940,
+  "a_day": 23,
+  "right": 56,
+  "per100": 3.6,
+  "chosen": 55.6
  },
  "rows": [
   {
    "rule": "trend",
-   "minutes": 5,
-   "guesses": 45073,
-   "right": 47.8,
-   "per100": -11.6
-  },
-  {
-   "rule": "adx",
-   "minutes": 5,
-   "guesses": 25587,
-   "right": 47.7,
-   "per100": -11.7
-  },
-  {
-   "rule": "bollinger",
-   "minutes": 5,
-   "guesses": 13530,
-   "right": 46,
-   "per100": -14.8
+   "guesses": 75081,
+   "a_day": 248.6,
+   "right": 47.6,
+   "per100": -11.9
   },
   {
    "rule": "ichimoku",
-   "minutes": 5,
-   "guesses": 38330,
+   "guesses": 64036,
+   "a_day": 212,
    "right": 47.6,
    "per100": -11.9
   },
   {
    "rule": "combo",
-   "minutes": 5,
-   "guesses": 43821,
-   "right": 48.1,
-   "per100": -11.1
-  },
-  {
-   "rule": "rsi",
-   "minutes": 5,
-   "guesses": 8553,
-   "right": 53.5,
-   "per100": -1.1
-  },
-  {
-   "rule": "rsi_ema",
-   "minutes": 5,
-   "guesses": 1,
-   "right": 0,
-   "per100": -100
-  },
-  {
-   "rule": "model",
-   "minutes": 5,
-   "guesses": 37137,
-   "right": 52.5,
-   "per100": -2.8
+   "guesses": 72853,
+   "a_day": 241.2,
+   "right": 48,
+   "per100": -11.2
   },
   {
    "rule": "together",
-   "minutes": 5,
-   "guesses": 42796,
+   "guesses": 75865,
+   "a_day": 251.2,
    "right": 47.7,
-   "per100": -11.8
+   "per100": -11.7
   },
   {
    "rule": "coin",
-   "minutes": 5,
-   "guesses": 52198,
-   "right": 50.7,
-   "per100": -6.3
+   "guesses": 86718,
+   "a_day": 287.1,
+   "right": 50.3,
+   "per100": -7
+  },
+  {
+   "rule": "bollinger",
+   "guesses": 22698,
+   "a_day": 75.2,
+   "right": 45.9,
+   "per100": -15
+  },
+  {
+   "rule": "rsi",
+   "guesses": 13662,
+   "a_day": 45.2,
+   "right": 54.3,
+   "per100": 0.5
+  },
+  {
+   "rule": "adx",
+   "guesses": 42490,
+   "a_day": 140.7,
+   "right": 47.3,
+   "per100": -12.5
+  },
+  {
+   "rule": "rsi_ema",
+   "guesses": 1,
+   "a_day": 0,
+   "right": 0,
+   "per100": -100
   }
  ]
 }

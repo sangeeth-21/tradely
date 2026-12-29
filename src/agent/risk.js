@@ -7,7 +7,7 @@
 const { charges, r2 } = require('./fees');
 
 const DEFAULTS = {
-  buy_rule: 'strength', // buy the strongest rising stock over min_strength; 'claude': Claude picks one setup or none
+  buy_rule: 'strength', // buy the strongest rising stock over min_strength; 'breakout': the first close beyond the opening range, up or down, with its own stop and target; 'claude': Claude picks one setup or none
   min_strength: 65,
   prefer: 'cheap', // of the stocks over min_strength: the lowest price first, in many shares; 'strong': the highest strength first
   max_price: 300, // rupees: by itself it buys only stocks under this price. The Buy button on the Board is the user's own pick
@@ -17,7 +17,7 @@ const DEFAULTS = {
   retrade: true, // a stock that was sold may be bought again the same day, on a new signal
   max_trades: 10, // a day
   max_open: 5, // stocks held at the same time; the wallet is shared out between them
-  max_losses: 2, // in a row, then no more today
+  max_losses: 5, // in a row, then no more today; the daily loss limit usually comes first
   min_rr: 0.2, // reward for each rupee of risk, after charges: low, because the user's own margins (1% / 3%) decide this
   max_cost_share: 0.25, // charges and slippage as a share of the money at risk
   exit_mode: 'percent', // stocks: sell at profit_pct or loss_pct from the entry price; 'plan': at the setup's own target or stop
@@ -44,15 +44,18 @@ function outcome(kind, dir, qty, entry, stop, target, day) {
   return { loss: -net(stop), gain: net(target) };
 }
 
+/** Breakouts lost money with fixed margins in the past test, so that rule always keeps the exits of its setup. */
+const ownExits = cfg => cfg.exit_mode !== 'percent' || cfg.buy_rule === 'breakout';
+
 /** The user's own margins as prices, counted from `entry`. An index option keeps the exits of its setup. */
 function withMargins(t, cfg, entry = t.entry) {
-  if (cfg.exit_mode !== 'percent' || t.kind !== 'stock') return t;
+  if (ownExits(cfg) || cfg.exit_mode !== 'percent' || t.kind !== 'stock') return t;
   return { ...t, stop: r2(entry * (1 - (t.dir * cfg.loss_pct) / 100)), target: r2(entry * (1 + (t.dir * cfg.profit_pct) / 100)) };
 }
 
 /** What the margins mean on a ₹1,000 stock with this account, and why they could never pass the gate, if so. */
 function marginExample(cfg, day, equity = 10000) {
-  const t = withMargins({ kind: 'stock', dir: 1, entry: 1000, lot: 1 }, { ...cfg, exit_mode: 'percent' });
+  const t = withMargins({ kind: 'stock', dir: 1, entry: 1000, lot: 1 }, { ...cfg, exit_mode: 'percent', buy_rule: 'strength' });
   const { qty } = size(t, { equity, cash: equity, cfg, day });
   const { loss, gain } = outcome('stock', 1, qty || 1, t.entry, t.stop, t.target, day);
   const rr = r2(gain / loss);
@@ -142,4 +145,4 @@ function walletFor(t, cfg, day) {
   return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, t.entry * (1 + SLIPPAGE[t.kind]) * 1.002 * (cfg.prefer === 'strong' ? 1 : cfg.max_open)));
 }
 
-module.exports = { walletFor, underLimit, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };
+module.exports = { walletFor, underLimit, ownExits, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

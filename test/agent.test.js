@@ -115,7 +115,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1, min_rr: 1.5, max_price: 100000 };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1, max_losses: 2, min_rr: 1.5, max_price: 100000 };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -824,7 +824,7 @@ test('backtest: a candle touching both sides is a stop, a gap fills worse, limit
   assert.deepEqual(follow(1, 100, 99, 102, [{ t, o: 100, h: 103, l: 98, c: 101 }]).reason, 'STOP');
   assert.equal(follow(1, 100, 99, 102, [{ t, o: 97, h: 98, l: 96, c: 97 }]).price, 97);
   const lose = i => ({ symbol: `S${i}`, day: '2026-12-24', t: t + i * 600, strategy: 'breakout', score: 80, dir: 1, entry: 1000, stop: 985, target: 1040, exit: { price: 985, t: t + i * 600 + 300, reason: 'STOP' } });
-  const r = replayAccount([0, 1, 2, 3].map(lose), { ...DEFAULTS, max_price: 5000 });
+  const r = replayAccount([0, 1, 2, 3].map(lose), { ...DEFAULTS, max_price: 5000, max_losses: 2 });
   assert.ok(r.n <= 2 && r.net >= -200 && r.net < 0 && r.cost > 0);
   assert.equal(replayAccount([0, 1].map(lose)).n, 0, 'not under the price limit of ₹300');
 });
@@ -1035,4 +1035,41 @@ test('settings saved before real money: a limit that blocks every trade is repai
   await x.step('10:00');
   assert.match(x.agent.activity, /no trade would ever pass/);
   assert.match(x.agent.nextBuys().waiting.join(), /no trade would ever pass/);
+});
+
+test('losses in a row: the old default of 2 becomes 5 once, 2 chosen afterwards stays, and the daily limit still ends the day', async t => {
+  const x = rig(t);
+  x.svc.store.setSetting('agent', { enabled: true, real_money: true, max_losses: 2, daily_loss_pct: 2 });
+  const make = () => new x.agent.constructor(x.svc, { dir: x.dir, live: 'true' });
+  const a = make();
+  assert.deepEqual([a.settings.max_losses, a.settings.daily_loss_pct, a.settings.enabled], [5, 2, true]);
+  a.updateSettings({ max_losses: 2 });
+  assert.equal(make().settings.max_losses, 2);
+  const y = many(t, ['A', 'B', 'C', 'D', 'E'], { max_losses: 5, max_open: 1, daily_loss_pct: 2, retrade: false });
+  const mins = ['10:00', '10:10', '10:20', '10:30', '10:40'];
+  for (const [i, m] of mins.entries()) {
+    await y.step(m);
+    const [o] = y.agent.store.open();
+    if (o) y.prices[o.symbol] = 96.5;
+    y.setups = y.setups.filter(s => s.symbol !== o?.symbol);
+    await y.step(`10:${i}5`);
+  }
+  const { day0, closed } = y.agent.account();
+  assert.ok(closed.length >= 1 && closed.length < 5 && day0 > -260, `${closed.length} losses, ${day0}`);
+});
+
+test('breakout rule: code trades it without Claude, long or short, with its own stop and target and the price limit', async t => {
+  const x = many(t, ['UP', 'DOWN', 'DEAR'], { buy_rule: 'breakout', max_price: 300 });
+  const b = (symbol, dir, entry) => setup({ id: `${symbol}-breakout-1`, symbol, key: `NSE:${symbol}`, label: symbol, dir, entry, reference: entry, stop: entry * (1 - dir * 0.01), target: entry * (1 + dir * 0.02), reasons: ['First close beyond the opening range'] });
+  x.prices = { UP: 200, DOWN: 100, DEAR: 500 };
+  x.setups = [b('DOWN', -1, 100), b('UP', 1, 200), b('DEAR', 1, 500)];
+  await x.step('10:00');
+  const open = Object.fromEntries(x.agent.store.open().map(o => [o.symbol, [o.dir, o.stop, o.target, o.decision_id]]));
+  assert.deepEqual([open, x.asked], [{ UP: [1, 198, 204, null], DOWN: [-1, 101, 98, null] }, 0]);
+  x.setups = [];
+  Object.assign(x.prices, { UP: 204.5, DOWN: 97.8 });
+  await x.step('10:02');
+  assert.deepEqual(x.agent.history().map(h => [h.symbol, h.exit_reason, h.net > 0]).sort(), [['DOWN', 'TARGET', true], ['UP', 'TARGET', true]]);
+  assert.deepEqual(Object.values(x.z.by), [0, 0]);
+  assert.equal(x.agent.impossible({ ...x.agent.settings, min_rr: 5 }), null);
 });

@@ -123,9 +123,9 @@
         form[k].value = pct(c[k]);
         [form[k].min, form[k].max] = s.ranges[k];
       }
-      if (!dirty) $('hSay').innerHTML = c.exit_mode === 'percent' ? (Date.now() - savedAt < 8000 ? '<b>Saved for the next trade.</b> ' : '') + words() : 'Off now: each trade uses its setup’s own stop and target. Saving margins switches them on.';
+      if (!dirty) $('hSay').innerHTML = c.buy_rule === 'breakout' ? 'Not used now: the breakout rule sells at each trade’s own stop and target.' : c.exit_mode === 'percent' ? (Date.now() - savedAt < 8000 ? '<b>Saved for the next trade.</b> ' : '') + words() : 'Off now: each trade uses its setup’s own stop and target. Saving margins switches them on.';
       const row = test?.margins?.find(r => r.profit_pct === c.profit_pct && r.loss_pct === c.loss_pct);
-      put('hNote', `${c.exit_mode === 'percent' && row ? `<b>Tested on ${test.sessions} past sessions: ₹10,000 became ₹${inr(10000 + row.all.net, 0)}</b> after charges. ` : ''}Prices are checked every 2 seconds, and everything is sold by ${esc(m.flat_by)}. A fast fall can sell lower than your margin.`);
+      put('hNote', `${c.buy_rule !== 'breakout' && c.exit_mode === 'percent' && row ? `<b>Tested on ${test.sessions} past sessions: ₹10,000 became ₹${inr(10000 + row.all.net, 0)}</b> after charges. ` : ''}Prices are checked every 2 seconds, and everything is sold by ${esc(m.flat_by)}. A fast fall can sell lower than your margin.`);
       const f = a.zerodha.funds;
       const cells = l => l.map(([k, v]) => `<div><span class="muted">${k}</span><b>${v}</b></div>`).join('');
       $('hReal').textContent = f ? rs(f.net) : '—';

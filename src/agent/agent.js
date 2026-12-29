@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
 const { findSignals, findStrong, strongBuy, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { evaluate, outcome, size, walletFor, underLimit, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
+const { evaluate, outcome, size, walletFor, underLimit, ownExits, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
 const { KiteConnect } = require('../zerodha/kite-connect');
 const { ZerodhaBroker, readQuote, result, toTick, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
@@ -23,7 +23,7 @@ const claude = require('./claude');
 const { ClaudeLogin } = require('./claude-login');
 const { Skills } = require('../skills');
 
-const SETTINGS = { enabled: false, killed: false, real_money: false, stocks: true, options: false, model: 'claude-opus-5-6', min_confidence: 60, skills: [], ...DEFAULTS };
+const SETTINGS = { enabled: false, killed: false, real_money: false, stocks: true, options: false, model: 'claude-opus-5-6', min_confidence: 60, skills: [], limits_v: 2, ...DEFAULTS };
 const TICK_MS = 5000;
 const WATCH_MS = 2000; // while a position is open
 const FLAT_BY = 15 * 60 + 15;
@@ -71,6 +71,13 @@ class TradingAgent {
     this.sleep = sleep;
     this.store = new AgentStore(service.store.db, () => this.now());
     const { capital, ...saved } = service.store.getSetting('agent') || {};
+    // once: the old default of 2 losses in a row becomes 5. Setting it back to 2 afterwards stays
+    const raise = saved.limits_v === undefined && saved.max_losses === 2;
+    if (raise) {
+      Object.assign(saved, { max_losses: DEFAULTS.max_losses, limits_v: 2 });
+      service.store.setSetting('agent', saved);
+      this.store.event('SETTINGS', `“Stop after losses in a row” changed from 2 to ${DEFAULTS.max_losses}. The daily and weekly loss limits are unchanged`);
+    }
     // switched on in the days of paper money is not switched on for real money
     this.settings = { ...SETTINGS, ...saved, options: false, enabled: Boolean(saved.enabled && saved.real_money) };
     // a limit saved for the older exits can make every trade with today's margins impossible, and the trader would never buy
@@ -104,7 +111,7 @@ class TradingAgent {
 
   /** Why these margins and limits could never let a trade through, or null. */
   impossible(cfg = this.settings) {
-    return cfg.exit_mode === 'percent' ? marginExample(cfg, this.clock().day).problem : null;
+    return !ownExits(cfg) ? marginExample(cfg, this.clock().day).problem : null;
   }
 
   live() {
@@ -545,6 +552,7 @@ class TradingAgent {
         continue;
       }
       for (const sig of findSignals({ ...sd, candles, oi: 0, oi_base: 0 })) {
+        if (settings.buy_rule === 'breakout' && sig.strategy !== 'breakout') continue;
         sig.oi = radar.results.get(sd.symbol)?.oi?.label || null;
         if (sd.kind === 'stock') out.push({ ...sig, kind: 'stock', entry: sig.reference, lot: 1, key: `NSE:${sd.symbol}`, label: sd.symbol });
         else {
@@ -554,7 +562,7 @@ class TradingAgent {
         }
       }
     }
-    const cheap = settings.buy_rule === 'strength' && settings.prefer === 'cheap';
+    const cheap = settings.buy_rule !== 'claude' && settings.prefer === 'cheap';
     return out.sort((a, b) => (cheap ? a.entry - b.entry : 0) || b.score - a.score);
   }
 
@@ -587,7 +595,7 @@ class TradingAgent {
     this.activity = `Checked at ${time}: ${found.length} ${strength ? `rising stock${found.length === 1 ? '' : 's'} over strength ${this.settings.min_strength}` : `setup${found.length === 1 ? '' : 's'}`}, ${passed.length} within the limits`;
     this.changed();
     if (!passed.length) return;
-    if (strength) {
+    if (this.settings.buy_rule !== 'claude') {
       let failed = 0;
       for (const { t } of passed) { // first in line first, until the stocks, the money or a limit is used up
         if (this.pending().length || failed === 3) return;
@@ -762,8 +770,8 @@ class TradingAgent {
     const { risk } = JSON.parse(saved.result);
     const d = this.store.all(`SELECT id, output FROM agent_decisions WHERE kind = 'ENTRY' AND output IS NOT NULL AND at <= ? ORDER BY id DESC LIMIT 1`, row.at)[0];
     const byUser = signal.strategy === 'manual';
-    const byRule = byUser || signal.strategy === 'strength'; // Claude had no part in this one
-    const said = byUser ? { reason: signal.reasons[0] } : byRule ? { reason: `${signal.reasons[0]}, over your minimum` } : d ? JSON.parse(d.output) : {};
+    const byRule = byUser || signal.strategy === 'strength' || this.settings.buy_rule === 'breakout'; // Claude had no part in this one
+    const said = byUser ? { reason: signal.reasons[0] } : byRule ? { reason: signal.strategy === 'strength' ? `${signal.reasons[0]}, over your minimum` : signal.reasons[0] } : d ? JSON.parse(d.output) : {};
     const t = withMargins(signal, this.settings, o.price); // the margins count from the price really paid
     const tick = await this.broker.tick(t.symbol).catch(() => 0.05);
     const [stop, target] = [t.stop, t.target].map(p => toTick(p, tick, t.dir));
@@ -1061,7 +1069,7 @@ class TradingAgent {
       next.exit_mode = body.exit_mode;
     }
     if ('buy_rule' in body) {
-      if (!['strength', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule or Claude');
+      if (!['strength', 'breakout', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule, breakouts or Claude');
       next.buy_rule = body.buy_rule;
     }
     if ('retrade' in body) {
@@ -1073,7 +1081,7 @@ class TradingAgent {
       next.prefer = body.prefer;
     }
     const merged = { ...this.settings, ...next };
-    if (merged.exit_mode === 'percent' && ['exit_mode', 'profit_pct', 'loss_pct', 'min_rr', 'max_cost_share'].some(k => k in next && next[k] !== this.settings[k])) {
+    if (!ownExits(merged) && ['buy_rule', 'exit_mode', 'profit_pct', 'loss_pct', 'min_rr', 'max_cost_share'].some(k => k in next && next[k] !== this.settings[k])) {
       const { problem } = marginExample(merged, this.clock().day);
       if (problem) throw bad(problem);
     }

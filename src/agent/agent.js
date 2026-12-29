@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
 const { findSignals, findStrong, strongBuy, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { evaluate, outcome, size, walletFor, underLimit, ownExits, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
+const { evaluate, outcome, size, slots, walletFor, underLimit, ownExits, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
 const { KiteConnect } = require('../zerodha/kite-connect');
 const { ZerodhaBroker, readQuote, result, toTick, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
@@ -23,7 +23,7 @@ const claude = require('./claude');
 const { ClaudeLogin } = require('./claude-login');
 const { Skills } = require('../skills');
 
-const SETTINGS = { enabled: false, killed: false, real_money: false, stocks: true, options: false, model: 'claude-opus-5-6', min_confidence: 60, skills: [], limits_v: 2, ...DEFAULTS };
+const SETTINGS = { enabled: false, killed: false, real_money: false, stocks: true, options: false, model: 'claude-opus-5-6', min_confidence: 60, skills: [], limits_v: 3, ...DEFAULTS };
 const TICK_MS = 5000;
 const WATCH_MS = 2000; // while a position is open
 const FLAT_BY = 15 * 60 + 15;
@@ -75,8 +75,17 @@ class TradingAgent {
     const raise = saved.limits_v === undefined && saved.max_losses === 2;
     if (raise) {
       Object.assign(saved, { max_losses: DEFAULTS.max_losses, limits_v: 2 });
-      service.store.setSetting('agent', saved);
       this.store.event('SETTINGS', `“Stop after losses in a row” changed from 2 to ${DEFAULTS.max_losses}. The daily and weekly loss limits are unchanged`);
+    }
+    // once: the owner asked for at least 7 trades a day. A rule chosen in the settings stays
+    if (Object.keys(saved).length && (saved.limits_v || 0) < 3) {
+      const more = {};
+      if (!saved.buy_rule || saved.buy_rule === 'strength') more.buy_rule = 'mix';
+      if (!saved.max_open || saved.max_open === 5) more.max_open = DEFAULTS.max_open;
+      if (saved.max_trades < 7) more.max_trades = DEFAULTS.max_trades;
+      Object.assign(saved, more, { limits_v: 3 });
+      service.store.setSetting('agent', saved);
+      if (Object.keys(more).length) this.store.event('SETTINGS', 'For more trades a day: it buys breakouts as well as rising stocks, holds up to 7 stocks and takes fewer shares when little is left under the loss limit', more);
     }
     // switched on in the days of paper money is not switched on for real money
     this.settings = { ...SETTINGS, ...saved, options: false, enabled: Boolean(saved.enabled && saved.real_money) };
@@ -527,7 +536,7 @@ class TradingAgent {
     if (s.minute > LAST_ENTRY) return say('No new trades after 14:45');
     if (s.tradesToday >= s.cfg.max_trades) return say(`Done for today: ${s.tradesToday} of ${s.cfg.max_trades} trades used`);
     if (s.lossesInRow >= s.cfg.max_losses) return say(`Stopped for today after ${s.lossesInRow} losses in a row`);
-    if (s.openPositions >= s.cfg.max_open) return say(`It holds ${s.openPositions} of ${s.cfg.max_open} stocks, so it buys again after a sale`);
+    if (s.openPositions >= slots(s.cfg, s.equity)) return say(`It holds ${s.openPositions} of ${slots(s.cfg, s.equity)} stocks, so it buys again after a sale`);
     const bar = Math.floor(this.now() / 300000) * 300; // the candle now forming
     if (bar === this.lastBar || this.now() / 1000 < bar + CANDLE_WAIT) return undefined;
     this.lastBar = bar;
@@ -546,13 +555,15 @@ class TradingAgent {
     for (const sd of inputs.filter(Boolean)) {
       const candles = sd.candles.filter(c => c.t < bar);
       if (!candles.length || candles[candles.length - 1].t !== bar - 300) continue; // no candle for this moment: the tape is late
-      if (settings.buy_rule === 'strength') { // futures positions count here, as in the strength the pages show
+      const mix = settings.buy_rule.startsWith('mix');
+      if (mix || settings.buy_rule === 'strength') { // futures positions count here, as in the strength the pages show
         const strong = findStrong({ ...sd, candles }, settings.min_strength);
         if (strong) out.push(strong);
-        continue;
+        if (!mix) continue;
       }
       for (const sig of findSignals({ ...sd, candles, oi: 0, oi_base: 0 })) {
-        if (settings.buy_rule === 'breakout' && sig.strategy !== 'breakout') continue;
+        if (settings.buy_rule !== 'claude' && sig.strategy !== 'breakout') continue;
+        if (settings.buy_rule === 'mix' && sig.dir < 0) continue; // selling short is the owner's own choice
         sig.oi = radar.results.get(sd.symbol)?.oi?.label || null;
         if (sd.kind === 'stock') out.push({ ...sig, kind: 'stock', entry: sig.reference, lot: 1, key: `NSE:${sd.symbol}`, label: sd.symbol });
         else {
@@ -584,15 +595,18 @@ class TradingAgent {
   async scan(s, bar) {
     const found = await this.findTrades(bar);
     const passed = [];
+    const blockers = {}; // what stopped each one first
     for (const setup of found) {
       const t = withMargins(setup, this.settings);
       const r = evaluate(t, s, null);
       this.store.risk(t, 'FIRST', null, r);
       if (r.approved) passed.push({ t, r });
+      else (n => (blockers[n] = (blockers[n] || 0) + 1))(r.checks.find(c => !c.ok).name);
     }
     const time = new Date(this.now()).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
     const strength = this.settings.buy_rule === 'strength';
-    this.activity = `Checked at ${time}: ${found.length} ${strength ? `rising stock${found.length === 1 ? '' : 's'} over strength ${this.settings.min_strength}` : `setup${found.length === 1 ? '' : 's'}`}, ${passed.length} within the limits`;
+    const top = passed.length ? null : Object.entries(blockers).sort((a, b) => b[1] - a[1])[0]?.[0];
+    this.activity = `Checked at ${time}: ${found.length} ${strength ? `rising stock${found.length === 1 ? '' : 's'} over strength ${this.settings.min_strength}` : `setup${found.length === 1 ? '' : 's'}`}, ${passed.length} within the limits${top ? `. Mostly stopped by: ${top.toLowerCase()}` : ''}`;
     this.changed();
     if (!passed.length) return;
     if (this.settings.buy_rule !== 'claude') {
@@ -770,7 +784,7 @@ class TradingAgent {
     const { risk } = JSON.parse(saved.result);
     const d = this.store.all(`SELECT id, output FROM agent_decisions WHERE kind = 'ENTRY' AND output IS NOT NULL AND at <= ? ORDER BY id DESC LIMIT 1`, row.at)[0];
     const byUser = signal.strategy === 'manual';
-    const byRule = byUser || signal.strategy === 'strength' || this.settings.buy_rule === 'breakout'; // Claude had no part in this one
+    const byRule = byUser || signal.strategy === 'strength' || this.settings.buy_rule !== 'claude'; // Claude had no part in this one
     const said = byUser ? { reason: signal.reasons[0] } : byRule ? { reason: signal.strategy === 'strength' ? `${signal.reasons[0]}, over your minimum` : signal.reasons[0] } : d ? JSON.parse(d.output) : {};
     const t = withMargins(signal, this.settings, o.price); // the margins count from the price really paid
     const tick = await this.broker.tick(t.symbol).catch(() => 0.05);
@@ -846,7 +860,7 @@ class TradingAgent {
       this.blocked, !this.blocked && !cfg.enabled && 'The AI Trader is switched off', cfg.killed && 'The emergency stop is on', this.impossible()?.replace(/\.$/, ''),
       !s.live && 'Zerodha is not logged in', s.live && !this.ordersAllowed && 'Zerodha does not take orders yet: the developer login is missing',
       !s.marketOpen ? 'The market is closed' : s.minute < FIRST_ENTRY ? 'Buying starts at 09:30' : s.minute > LAST_ENTRY && 'No new buys after 14:45',
-      s.openPositions >= cfg.max_open && `It holds ${s.openPositions} of ${cfg.max_open} stocks, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
+      s.openPositions >= slots(cfg, s.equity) && `It holds ${s.openPositions} of ${slots(cfg, s.equity)} stocks, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
       s.tradesToday >= cfg.max_trades && `Today’s ${cfg.max_trades} trades are used up`, s.lossesInRow >= cfg.max_losses && `It stops after ${cfg.max_losses} losses in a row`,
       -s.dayPnl >= dayLimit && s.dayPnl < 0 && 'The daily loss limit is reached', -s.weekPnl >= weekLimit && s.weekPnl < 0 && 'The weekly loss limit is reached',
     ].filter(Boolean);
@@ -870,9 +884,12 @@ class TradingAgent {
     const dear = !byUser && !underLimit(price, cfg);
     if (dear) why.push(`Over your price limit: it buys only stocks under ${rs(cfg.max_price)}`);
     if (have || dear) return row0(r, price, qty, t, why);
-    if (!qty && size(t, { ...s, cash: s.equity }).qty) why.push(`Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
-    else if (!qty) why.push(`Too expensive: one share is ${rs(price)}, which needs a wallet of about ${rs(walletFor(t, cfg, s.day))}`);
-    else {
+    if (!qty) {
+      const fitsWallet = size(t, { ...s, cash: s.equity }).qty > 0; // with nothing held and nothing lost today
+      why.push(!fitsWallet ? `Too expensive: one share is ${rs(price)}, which needs a wallet of about ${rs(walletFor(t, cfg, s.day))}`
+        : failed.has('Daily loss limit') ? 'Even one share could pass your daily loss limit' : failed.has('Weekly loss limit') ? 'Even one share could pass your weekly loss limit'
+          : `Not enough free money: one share is ${rs(price)}, and ${rs(Math.max(0, s.cash))} is free while it holds other stocks`);
+    } else {
       if (failed.has('Charges are small enough')) why.push('Charges would eat too much of it');
       if (failed.has('Reward for the risk')) why.push('The profit is too small for the risk after charges');
       if ((failed.has('Daily loss limit') || failed.has('Weekly loss limit')) && !waiting.length) why.push('A loss here would pass your loss limit');
@@ -886,7 +903,7 @@ class TradingAgent {
     const waiting = this.waits(s);
     const rising = [...this.radar.results.values()].filter(r => r.kind === 'stock' && r.bias === 'bullish');
     return {
-      waiting, low: s.equity > 0 ? r2(s.equity / s.cfg.max_open) : 100, // one stock's share of the wallet
+      waiting, low: s.equity > 0 ? r2(s.equity / slots(s.cfg, s.equity)) : 100, // one stock's share of the wallet
       stocks: Object.fromEntries(rising.map(r => this.offer(r, s, waiting, true)).map(({ symbol, qty, price, cost, stop, target, why }) => [symbol, { qty, price, cost, stop, target, why }])),
     };
   }
@@ -924,9 +941,9 @@ class TradingAgent {
     const strong = list.filter(x => x.score > cfg.min_strength);
     const count = re => strong.filter(x => x.why.some(y => re.test(y))).length;
     const parts = [[count(/^Over your price limit/), `not under ${rs(cfg.max_price)}`], [count(/^Too expensive/), 'too expensive'], [count(/^Not enough free/), 'waiting for free money'], [count(/^You hold/), 'held now'], [strong.filter(x => x.why.includes('Already traded today')).length, 'already traded today']].filter(([k]) => k);
-    const each = cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` Each of up to ${cfg.max_open} stocks gets about ${rs(s.equity / cfg.max_open)} of your ${rs(s.equity)}, so a share must cost less than that.` : '';
+    const each = cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` Each of up to ${slots(cfg, s.equity)} stocks gets about ${rs(s.equity / slots(cfg, s.equity))} of your ${rs(s.equity)}, so a share must cost less than that.` : '';
     const why_none = !strong.length ? `No rising stock is over strength ${cfg.min_strength} now.` : `${strong.length} rising stock${strong.length === 1 ? ' is' : 's are'} over strength ${cfg.min_strength}: ${parts.map(p => p.join(' ')).join(', ') || 'none fits your limits'}.${count(/^Too expensive/) ? each : ''}`;
-    return { why_none, rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, max_price: cfg.max_price, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: cfg.max_open, waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
+    return { why_none, rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, max_price: cfg.max_price, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: slots(cfg, s.equity), waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
   }
 
   history() {
@@ -1069,7 +1086,7 @@ class TradingAgent {
       next.exit_mode = body.exit_mode;
     }
     if ('buy_rule' in body) {
-      if (!['strength', 'breakout', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule, breakouts or Claude');
+      if (!['mix', 'mixshort', 'strength', 'breakout', 'claude'].includes(body.buy_rule)) throw bad('Choose the strength rule, breakouts or Claude');
       next.buy_rule = body.buy_rule;
     }
     if ('retrade' in body) {

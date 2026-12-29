@@ -6,7 +6,7 @@
  * A candle that touches both stop and target counts as a stop. Claude's choice is not part of the replay.
  */
 const { findSignals, findStrong, minuteOf, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { size, outcome, underLimit, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
+const { size, outcome, underLimit, slots, withinRoom, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
 
 const START = 10000; // rupees every past test starts with
 const { charges, r2 } = require('./fees');
@@ -116,15 +116,17 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } =
       week = wk;
       w = { pnl: 0, start: equity };
     }
-    if ((cfg.retrade ? open.some(o => o.trade.symbol === s.symbol) : traded.has(s.symbol)) || open.length >= cfg.max_open || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
+    if ((cfg.retrade ? open.some(o => o.trade.symbol === s.symbol) : traded.has(s.symbol)) || open.length >= slots(cfg, equity) || d.n >= cfg.max_trades || d.losses >= cfg.max_losses) continue;
     const reverse = flip && (Math.imul(i + 1, 2654435761) >>> 31) === 1;
     const t = reverse ? { dir: -s.dir, stop: 2 * s.entry - s.stop, target: 2 * s.entry - s.target, exit: s.flipped } : s;
     const x = { kind: 'stock', dir: t.dir, entry: s.entry, stop: t.stop, target: t.target, lot: 1 };
-    const { qty } = size(x, { equity, cash: equity - open.reduce((a, o) => a + o.trade.value, 0), cfg, day });
+    const stops = open.reduce((a, o) => a + o.loss, 0); // if every open stop is hit
+    const fit = withinRoom(cfg, equity, (d.start * cfg.daily_loss_pct) / 100 + d.pnl - stops, (w.start * cfg.weekly_loss_pct) / 100 + w.pnl - stops);
+    const { qty } = size(x, { equity, cash: equity - open.reduce((a, o) => a + o.trade.value, 0), cfg: fit, day });
     if (!qty) continue;
     const o = outcome('stock', t.dir, qty, s.entry, t.stop, t.target, day);
     if (o.gain / o.loss < cfg.min_rr || o.loss - Math.abs(s.entry - t.stop) * qty > cfg.max_cost_share * o.loss) continue;
-    const atRisk = o.loss + open.reduce((a, q) => a + q.loss, 0); // if every stop is hit
+    const atRisk = o.loss + stops;
     if (-d.pnl + atRisk > (d.start * cfg.daily_loss_pct) / 100 || -w.pnl + atRisk > (w.start * cfg.weekly_loss_pct) / 100) continue;
     const { net, cost } = netPnl(t.dir, qty, s.entry, t.exit.price, day);
     traded.add(s.symbol);

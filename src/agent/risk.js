@@ -7,7 +7,7 @@
 const { charges, r2 } = require('./fees');
 
 const DEFAULTS = {
-  buy_rule: 'strength', // buy the strongest rising stock over min_strength; 'breakout': the first close beyond the opening range, up or down, with its own stop and target; 'claude': Claude picks one setup or none
+  buy_rule: 'mix', // 'mix': strength and upward breakouts together; 'mixshort': downward breakouts too, sold short; 'strength': buy the strongest rising stock over min_strength; 'breakout': the first close beyond the opening range, up or down, with its own stop and target; 'claude': Claude picks one setup or none
   min_strength: 65,
   prefer: 'cheap', // of the stocks over min_strength: the lowest price first, in many shares; 'strong': the highest strength first
   max_price: 300, // rupees: by itself it buys only stocks under this price. The Buy button on the Board is the user's own pick
@@ -16,7 +16,7 @@ const DEFAULTS = {
   weekly_loss_pct: 5,
   retrade: true, // a stock that was sold may be bought again the same day, on a new signal
   max_trades: 10, // a day
-  max_open: 5, // stocks held at the same time; the wallet is shared out between them
+  max_open: 7, // stocks held at the same time; the wallet is shared out between them
   max_losses: 5, // in a row, then no more today; the daily loss limit usually comes first
   min_rr: 0.2, // reward for each rupee of risk, after charges: low, because the user's own margins (1% / 3%) decide this
   max_cost_share: 0.25, // charges and slippage as a share of the money at risk
@@ -49,7 +49,7 @@ const ownExits = cfg => cfg.exit_mode !== 'percent' || cfg.buy_rule === 'breakou
 
 /** The user's own margins as prices, counted from `entry`. An index option keeps the exits of its setup. */
 function withMargins(t, cfg, entry = t.entry) {
-  if (ownExits(cfg) || cfg.exit_mode !== 'percent' || t.kind !== 'stock') return t;
+  if (ownExits(cfg) || (t.strategy === 'breakout' && cfg.buy_rule !== 'claude') || cfg.exit_mode !== 'percent' || t.kind !== 'stock') return t;
   return { ...t, stop: r2(entry * (1 - (t.dir * cfg.loss_pct) / 100)), target: r2(entry * (1 + (t.dir * cfg.profit_pct) / 100)) };
 }
 
@@ -68,7 +68,7 @@ function marginExample(cfg, day, equity = 10000) {
 /**
  * t: { kind: stock|option, dir, entry, stop, target, lot }. equity and cash in rupees.
  * The largest quantity whose full loss at the stop fits the budget and whose price fits one share of the wallet
- * (equity / max_open), or 0. With prefer 'strong' a single unit may cost more than that share, if the cash is there.
+ * (equity / slots), or 0. With prefer 'strong' a single unit may cost more than that share, if the cash is there.
  */
 function size(t, { equity, cash, cfg, day }) {
   const budget = (equity * cfg.risk_pct) / 100;
@@ -76,7 +76,7 @@ function size(t, { equity, cash, cfg, day }) {
   const perUnit = Math.abs(t.entry - t.stop);
   if (!(perUnit > 0) || !(t.entry > 0)) return { qty: 0, budget };
   const unit = t.entry * (1 + SLIPPAGE[t.kind]) * 1.002; // no leverage; room for the charges
-  const affordable = Math.min(cash, Math.max(equity / (cfg.max_open || 1), cfg.prefer === 'strong' ? unit * lot : 0)) / unit;
+  const affordable = Math.min(cash, Math.max(equity / slots(cfg, equity), cfg.prefer === 'strong' ? unit * lot : 0)) / unit;
   let lots = Math.max(0, Math.floor(Math.min(budget / perUnit, affordable) / lot));
   while (lots > 0 && outcome(t.kind, t.dir, lots * lot, t.entry, t.stop, t.target, day).loss > budget) lots--;
   return { qty: lots * lot, budget };
@@ -98,7 +98,7 @@ function evaluate(t, s, quote) {
   check('Trading time', s.marketOpen && s.minute >= s.firstEntry && s.minute <= s.lastEntry, 'New trades only 09:30 to 14:45 on a trading day');
   check('Trades today', s.tradesToday < cfg.max_trades, `${s.tradesToday} of ${cfg.max_trades}`);
   check('Losses in a row', s.lossesInRow < cfg.max_losses, `${s.lossesInRow} of ${cfg.max_losses}`);
-  check('Room for another stock', s.openPositions < cfg.max_open, `${s.openPositions} of ${cfg.max_open} held`);
+  check('Room for another stock', s.openPositions < slots(cfg, s.equity), `${s.openPositions} of ${slots(cfg, s.equity)} held`);
   check('Not a repeat', !s.usedSignals.has(t.id) && !s.busySymbols.has(t.symbol), cfg.retrade ? 'Not held now, and a new signal' : 'One trade per symbol a day');
 
   const tries = s.failed?.get(t.key) || 0;
@@ -119,7 +119,10 @@ function evaluate(t, s, quote) {
   check('Stop and target', sane, `Stop ${t.stop}, target ${t.target}`);
 
   const priced = { ...t, entry };
-  const { qty, budget } = sane ? size(priced, s) : { qty: 0, budget: (s.equity * cfg.risk_pct) / 100 };
+  const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
+  const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
+  const fit = withinRoom(cfg, s.equity, dayLimit + (s.dayWorst ?? s.dayPnl), weekLimit + (s.weekWorst ?? s.weekPnl));
+  const { qty, budget } = sane ? size(priced, { ...s, cfg: fit }) : { qty: 0, budget: (s.equity * cfg.risk_pct) / 100 };
   const lot = t.lot || 1;
   const one = sane ? outcome(t.kind, t.dir, lot, entry, t.stop, t.target, s.day) : { loss: 0, gain: 0 };
   check('Fits the risk budget', qty > 0, qty ? `${qty} for ${rs(budget)} of risk` : `${t.kind === 'option' ? `One lot of ${lot}` : 'One share'} costs ${rs(entry * lot)} and risks ${rs(one.loss)}; the budget is ${rs(budget)} and cash ${rs(s.cash)}`);
@@ -129,12 +132,22 @@ function evaluate(t, s, quote) {
   check('Charges are small enough', o.loss > 0 && cost <= cfg.max_cost_share * o.loss, `${rs(cost)} of the ${rs(o.loss)} at risk`);
   const rr = o.loss > 0 ? r2(o.gain / o.loss) : 0;
   check('Reward for the risk', rr >= cfg.min_rr, `${rr}, needs ${cfg.min_rr}, after charges`);
-  const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
-  const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
   check('Daily loss limit', s.dayPnl > -dayLimit && -(s.dayWorst ?? s.dayPnl) + o.loss <= dayLimit + 0.01, `Today ${rs(s.dayPnl)}, limit ${rs(-dayLimit)} if this trade and every open one hit their stops`);
   check('Weekly loss limit', s.weekPnl > -weekLimit && -(s.weekWorst ?? s.weekPnl) + o.loss <= weekLimit + 0.01, `This week ${rs(s.weekPnl)}, limit ${rs(-weekLimit)} if this trade and every open one hit their stops`);
   return { approved: checks.every(c => c.ok), qty, entry, risk: o.loss, reward: o.gain, rr, checks };
 }
+
+/**
+ * How many stocks to hold at once with this wallet: 4 at ₹500, 5 at ₹1,000, 7 from ₹1,800, never over the user's
+ * max_open. More slots in a small wallet leave each too little for even one share, and so fewer trades.
+ */
+const slots = (cfg, equity) => Math.min(cfg.max_open || 1, equity < 400 ? 3 : 4 + Math.floor(equity / 600));
+
+/**
+ * cfg for one more trade: its risk also has to fit what is left under the daily and weekly loss limits if every open
+ * stop is hit, so little room means fewer shares and not no trade. dayRoom and weekRoom in rupees.
+ */
+const withinRoom = (cfg, equity, dayRoom, weekRoom) => (equity > 0 ? { ...cfg, risk_pct: Math.min(cfg.risk_pct, (Math.max(0, Math.min(dayRoom, weekRoom)) / equity) * 100) } : cfg);
 
 /** Whether the trader may buy at this price by itself. */
 const underLimit = (price, cfg) => price < cfg.max_price;
@@ -142,7 +155,10 @@ const underLimit = (price, cfg) => price < cfg.max_price;
 /** The smallest wallet that can buy one share of t within the risk budget. */
 function walletFor(t, cfg, day) {
   const { loss } = outcome(t.kind, t.dir, 1, t.entry, t.stop, t.target, day);
-  return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, t.entry * (1 + SLIPPAGE[t.kind]) * 1.002 * (cfg.prefer === 'strong' ? 1 : cfg.max_open)));
+  const unit = t.entry * (1 + SLIPPAGE[t.kind]) * 1.002;
+  let n = 1;
+  if (cfg.prefer !== 'strong') while (n < cfg.max_open && slots(cfg, unit * n) > n) n++;
+  return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, unit * n));
 }
 
-module.exports = { walletFor, underLimit, ownExits, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };
+module.exports = { slots, withinRoom, walletFor, underLimit, ownExits, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

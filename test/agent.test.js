@@ -758,7 +758,9 @@ test('several stocks at once: trouble with one leaves the others watched, also w
 test('several stocks at once: all stops together stay inside the daily limit, and a foreign position stops new buys', async t => {
   const x = many(t, ['A', 'B', 'C'], { daily_loss_pct: 2.3 }); // ₹230 a day, about ₹100 each
   await x.step('10:00');
-  assert.deepEqual(x.held(), ['A', 'B']);
+  assert.deepEqual(x.held(), ['A', 'B', 'C']);
+  const [first, , last] = x.agent.store.open().sort((p, q) => q.qty - p.qty);
+  assert.ok(last.qty < first.qty / 2, 'the third gets only the shares that still fit');
   const s = x.agent.riskState();
   assert.ok(s.dayWorst < -150 && s.dayWorst >= -230 && s.dayPnl > -30);
   const y = many(t, ['A', 'B']);
@@ -1026,7 +1028,7 @@ test('settings saved before real money: a limit that blocks every trade is repai
   x.svc.store.setSetting('agent', old);
   const make = () => new x.agent.constructor(x.svc, { dir: x.dir, live: 'true' });
   const a = make();
-  assert.deepEqual([a.settings.min_rr, a.settings.max_trades, a.settings.max_price, a.settings.enabled, a.impossible()], [0.2, 2, 300, false, null]);
+  assert.deepEqual([a.settings.min_rr, a.settings.max_trades, a.settings.max_price, a.settings.enabled, a.impossible()], [0.2, 10, 300, false, null]);
   assert.match(x.events().join(), /changed from 1.5 to 0.2/);
   const n = x.events().length;
   assert.equal(make().settings.min_rr, 0.2);
@@ -1072,4 +1074,58 @@ test('breakout rule: code trades it without Claude, long or short, with its own 
   assert.deepEqual(x.agent.history().map(h => [h.symbol, h.exit_reason, h.net > 0]).sort(), [['DOWN', 'TARGET', true], ['UP', 'TARGET', true]]);
   assert.deepEqual(Object.values(x.z.by), [0, 0]);
   assert.equal(x.agent.impossible({ ...x.agent.settings, min_rr: 5 }), null);
+});
+
+test('more trades a day: old settings move to rising stocks plus breakouts once; a chosen rule stays', async t => {
+  const x = rig(t);
+  const make = saved => {
+    if (saved) x.svc.store.setSetting('agent', saved);
+    return new x.agent.constructor(x.svc, { dir: x.dir, live: 'true' });
+  };
+  const a = make({ enabled: true, real_money: true, buy_rule: 'strength', max_open: 5, max_trades: 2, max_losses: 5, limits_v: 2 });
+  const got = s => [s.buy_rule, s.max_open, s.max_trades, s.enabled, s.daily_loss_pct];
+  assert.deepEqual(got(a.settings), ['mix', 7, 10, true, 2]);
+  a.updateSettings({ buy_rule: 'strength', max_open: 5 });
+  assert.deepEqual(got(make().settings), ['strength', 5, 10, true, 2]);
+  assert.equal(make({ real_money: true, buy_rule: 'breakout', max_open: 3 }).settings.buy_rule, 'breakout');
+});
+
+test('little room under the daily loss limit: fewer shares, and all stops together still fit', async t => {
+  const x = many(t, ['A', 'B', 'C', 'D', 'E', 'F', 'G'], { buy_rule: 'mix', profit_pct: 1, min_rr: 0.2, max_open: 7, max_trades: 10, risk_pct: 1, daily_loss_pct: 2, prefer: 'cheap' });
+  await x.step('10:00');
+  const open = x.agent.store.open();
+  assert.ok(open.length >= 5, `${open.length} bought`);
+  assert.ok(open.at(-1).qty !== open[0].qty || open.length === 7);
+  assert.ok(-x.agent.account().dayWorst <= 200 + 5, `worst ${x.agent.account().dayWorst}`);
+  assert.ok(x.agent.account().cash >= 0);
+});
+
+test('rising stocks and breakouts: found by the real search, short only when chosen', async t => {
+  const { findTrades } = Object.getPrototypeOf(rig(t).agent);
+  const day = at('09:15') / 1000;
+  const candles = dir => {
+    const out = [];
+    for (let d = 9; d >= 1; d--) for (let i = 0; i < 75; i++) { const p = 100 + dir * ((9 - d) * 0.5 + i * 0.006); out.push({ t: day - d * 86400 + i * 300, o: p, h: p + 0.1, l: p - 0.1, c: p, v: 1000 }); }
+    const p = 100 + dir * 4.5;
+    for (let i = 0; i < 3; i++) out.push({ t: day + i * 300, o: p, h: p + 0.2, l: p - 0.2, c: p, v: 1000 });
+    out.push({ t: day + 900, o: p, h: p + (dir > 0 ? 1.1 : 0.1), l: p - (dir > 0 ? 0.1 : 1.1), c: p + dir, v: 5000 });
+    return out;
+  };
+  const run = buy_rule => findTrades.call({ settings: { ...DEFAULTS, stocks: true, options: false, buy_rule, min_strength: 50 }, service: { state: { stocksBySymbol: new Map([['UP', 1], ['DOWN', -1]]) } }, radar: { stockInput: dir => ({ symbol: dir > 0 ? 'UP' : 'DOWN', kind: 'stock', candles: candles(dir) }), results: new Map(), extras: new Map() } }, day + 1200);
+  const names = async rule => (await run(rule)).map(s => `${s.symbol} ${s.strategy} ${s.dir}`).sort();
+  const [mix, short, only] = [await names('mix'), await names('mixshort'), await names('breakout')];
+  assert.deepEqual(only, ['DOWN breakout -1', 'UP breakout 1']);
+  assert.ok(mix.includes('UP breakout 1') && !mix.some(s => s.includes('-1')), mix.join());
+  assert.ok(short.includes('DOWN breakout -1') && short.includes('UP breakout 1'), short.join());
+});
+
+test('a small wallet is split over fewer stocks, never over the user’s own number', () => {
+  const { slots, walletFor } = require('../src/agent/risk');
+  assert.deepEqual([300, 500, 1000, 1500, 1800, 50000].map(w => slots(DEFAULTS, w)), [3, 4, 5, 6, 7, 7]);
+  assert.equal(slots({ ...DEFAULTS, max_open: 2 }, 50000), 2);
+  for (const entry of [30, 120, 299]) {
+    const t = withMargins({ kind: 'stock', dir: 1, entry, lot: 1 }, DEFAULTS);
+    const w = walletFor(t, DEFAULTS, '2026-12-24');
+    assert.ok(size(t, { equity: w, cash: w, cfg: DEFAULTS, day: '2026-12-24' }).qty >= 1, `₹${entry} needs ₹${w}`);
+  }
 });

@@ -115,7 +115,7 @@ function rig(t, { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-agent-')), liv
   Object.defineProperty(radar, 'client', { value: client });
   Object.defineProperty(radar, 'sample', { get: () => Boolean(x.sample) });
   agent.findTrades = async () => x.setups || [setup()];
-  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1, min_rr: 1.5 };
+  agent.settings = { ...agent.settings, enabled: true, real_money: true, exit_mode: 'plan', buy_rule: 'claude', prefer: 'strong', retrade: false, max_open: 1, min_rr: 1.5, max_price: 100000 };
   Object.assign(agent, { base: x.wallet, ordersAllowed: true });
   Object.assign(x, { svc, agent, radar });
   x.step = async (hhmm, price = x.price) => {
@@ -824,8 +824,9 @@ test('backtest: a candle touching both sides is a stop, a gap fills worse, limit
   assert.deepEqual(follow(1, 100, 99, 102, [{ t, o: 100, h: 103, l: 98, c: 101 }]).reason, 'STOP');
   assert.equal(follow(1, 100, 99, 102, [{ t, o: 97, h: 98, l: 96, c: 97 }]).price, 97);
   const lose = i => ({ symbol: `S${i}`, day: '2026-12-24', t: t + i * 600, strategy: 'breakout', score: 80, dir: 1, entry: 1000, stop: 985, target: 1040, exit: { price: 985, t: t + i * 600 + 300, reason: 'STOP' } });
-  const r = replayAccount([0, 1, 2, 3].map(lose));
+  const r = replayAccount([0, 1, 2, 3].map(lose), { ...DEFAULTS, max_price: 5000 });
   assert.ok(r.n <= 2 && r.net >= -200 && r.net < 0 && r.cost > 0);
+  assert.equal(replayAccount([0, 1].map(lose)).n, 0, 'not under the price limit of ₹300');
 });
 
 test('from before the open it waits, buys, watches and sells by itself, and lists each buy and sell', async t => {
@@ -992,4 +993,46 @@ test('a Zerodha outage is put into words, and is gone with the first real price'
   assert.match(svc.brokerProblem(), /saved prices from 24 Dec/);
   svc.quotesFailed = false;
   assert.equal(svc.brokerProblem(), null);
+});
+
+test('price limit: by itself it buys only stocks under ₹300 and sells them again; the Buy button is the user’s own pick', async t => {
+  const x = many(t, ['OVER', 'EDGE', 'UNDER'], { max_price: 300 });
+  x.prices = { OVER: 450, EDGE: 300, UNDER: 299 };
+  x.setups.forEach(s => Object.assign(s, { entry: x.prices[s.symbol], reference: x.prices[s.symbol] }));
+  await x.step('10:00');
+  assert.deepEqual([x.held(), x.stops()], [['UNDER'], ['UNDER']]);
+  for (const [symbol, ltp] of Object.entries(x.prices)) {
+    x.radar.results.set(symbol, { kind: 'stock', symbol, name: symbol, ltp, score: 90, bias: 'bullish', atr: ltp / 100, change_pct: 1, rvol: 1, mtf: {} });
+    x.svc.state.stocksBySymbol.set(symbol, { symbol, ltp });
+  }
+  assert.match(x.agent.nextBuys().list.find(r => r.symbol === 'EDGE').why.join(), /^Over your price limit: it buys only stocks under ₹300$/);
+  assert.equal((await x.agent.buyOne('OVER')).ok, true);
+  x.prices.UNDER = 299 * 1.06;
+  x.setups = [];
+  await x.step('10:02');
+  assert.deepEqual([x.held(), x.agent.history()[0].symbol, x.agent.history()[0].exit_reason], [['OVER'], 'UNDER', 'TARGET']);
+  const y = many(t, ['RUN'], { max_price: 300 }); // under the limit at the signal, over it at the order
+  y.prices = { RUN: 300.5 };
+  Object.assign(y.setups[0], { entry: 299.5, reference: 299.5 });
+  await y.step('10:00');
+  assert.equal(y.z.sent.length, 0);
+  assert.match(y.events().join(), /REFUSED RUN: under your price limit/);
+  assert.throws(() => y.agent.updateSettings({ max_price: 5 }), e => e.status === 400);
+});
+
+test('settings saved before real money: a limit that blocks every trade is repaired once, and it still starts switched off', async t => {
+  const x = rig(t);
+  const old = { enabled: true, min_rr: 1.5, max_trades: 2, risk_pct: 1 }; // as the paper trader saved them
+  x.svc.store.setSetting('agent', old);
+  const make = () => new x.agent.constructor(x.svc, { dir: x.dir, live: 'true' });
+  const a = make();
+  assert.deepEqual([a.settings.min_rr, a.settings.max_trades, a.settings.max_price, a.settings.enabled, a.impossible()], [0.2, 2, 300, false, null]);
+  assert.match(x.events().join(), /changed from 1.5 to 0.2/);
+  const n = x.events().length;
+  assert.equal(make().settings.min_rr, 0.2);
+  assert.equal(x.events().length, n, 'told once');
+  Object.assign(x.agent.settings, { exit_mode: 'percent', profit_pct: 1, loss_pct: 3, min_rr: 1.5 });
+  await x.step('10:00');
+  assert.match(x.agent.activity, /no trade would ever pass/);
+  assert.match(x.agent.nextBuys().waiting.join(), /no trade would ever pass/);
 });

@@ -10,6 +10,7 @@ const DEFAULTS = {
   buy_rule: 'strength', // buy the strongest rising stock over min_strength; 'claude': Claude picks one setup or none
   min_strength: 65,
   prefer: 'cheap', // of the stocks over min_strength: the lowest price first, in many shares; 'strong': the highest strength first
+  max_price: 300, // rupees: by itself it buys only stocks under this price. The Buy button on the Board is the user's own pick
   risk_pct: 1, // of equity, per trade
   daily_loss_pct: 2,
   weekly_loss_pct: 5,
@@ -24,7 +25,7 @@ const DEFAULTS = {
   loss_pct: 3,
 };
 /** What the Settings form accepts: [lowest, highest]. */
-const LIMITS = { min_strength: [50, 95], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_open: [1, 10], max_losses: [1, 5], min_rr: [0.1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
+const LIMITS = { min_strength: [50, 95], max_price: [10, 100000], risk_pct: [0.1, 2], daily_loss_pct: [0.5, 5], weekly_loss_pct: [1, 10], max_trades: [1, 10], max_open: [1, 10], max_losses: [1, 5], min_rr: [0.1, 5], max_cost_share: [0.05, 0.5], profit_pct: [0.5, 20], loss_pct: [0.3, 10] };
 const SLIPPAGE = { stock: 0.0003, option: 0.005 }; // on each side, on top of the spread
 const MAX_SPREAD = { stock: 0.0015, option: 0.015 };
 const MAX_QUOTE_AGE = 15000; // since we received it
@@ -110,6 +111,7 @@ function evaluate(t, s, quote) {
     check('Away from the price band', !quote.lower || !quote.upper || (entry > quote.lower * 1.01 && entry < quote.upper * 0.99), `Band ${quote.lower ?? '—'} to ${quote.upper ?? '—'}`);
     check('Not chasing', t.dir * (entry - t.entry) <= MAX_CHASE_R * Math.abs(t.entry - t.stop), `Signal ${t.entry}, now ${entry}`);
   }
+  if (t.kind === 'stock' && t.strategy !== 'manual') check('Under your price limit', underLimit(entry, cfg), `${entry}, buys only under ₹${cfg.max_price}`);
   const sane = t.dir * (entry - t.stop) > 0 && t.dir * (t.target - entry) > 0;
   check('Stop and target', sane, `Stop ${t.stop}, target ${t.target}`);
 
@@ -131,10 +133,13 @@ function evaluate(t, s, quote) {
   return { approved: checks.every(c => c.ok), qty, entry, risk: o.loss, reward: o.gain, rr, checks };
 }
 
+/** Whether the trader may buy at this price by itself. */
+const underLimit = (price, cfg) => price < cfg.max_price;
+
 /** The smallest wallet that can buy one share of t within the risk budget. */
 function walletFor(t, cfg, day) {
   const { loss } = outcome(t.kind, t.dir, 1, t.entry, t.stop, t.target, day);
   return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, t.entry * (1 + SLIPPAGE[t.kind]) * 1.002 * (cfg.prefer === 'strong' ? 1 : cfg.max_open)));
 }
 
-module.exports = { walletFor, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };
+module.exports = { walletFor, underLimit, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

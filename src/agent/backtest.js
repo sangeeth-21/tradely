@@ -6,7 +6,7 @@
  * A candle that touches both stop and target counts as a stop. Claude's choice is not part of the replay.
  */
 const { findSignals, findStrong, minuteOf, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { size, outcome, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
+const { size, outcome, underLimit, withMargins, SLIPPAGE, DEFAULTS } = require('./risk');
 
 const START = 10000; // rupees every past test starts with
 const { charges, r2 } = require('./fees');
@@ -105,6 +105,7 @@ function replayAccount(setups, cfg = DEFAULTS, { flip = false, start = START } =
   };
   for (const [i, s] of list.entries()) {
     settle(s.day === day ? s.t : Infinity);
+    if (!underLimit(s.entry, cfg)) continue;
     if (s.day !== day) {
       day = s.day;
       d = { n: 0, losses: 0, pnl: 0, start: equity };
@@ -139,7 +140,7 @@ function everySetup(setups, cfg = DEFAULTS) {
   const r = [];
   let gross = 0;
   for (const s of setups) {
-    if (s.again) continue;
+    if (s.again || !underLimit(s.entry, cfg)) continue;
     const { qty } = size({ kind: 'stock', dir: s.dir, entry: s.entry, stop: s.stop, target: s.target }, { equity: START, cash: START, cfg, day: s.day });
     if (!qty) continue;
     const risk = Math.abs(s.entry - s.stop) * qty;

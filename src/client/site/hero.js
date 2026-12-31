@@ -146,7 +146,7 @@
       put('hFills', s.orders.length
         ? `<ul class="fill-list">${s.orders.slice(0, 10).map(o => `<li><span class="side ${o.side === 'BUY' ? 'buy' : 'sell'}">${o.side === 'BUY' ? 'Buy' : 'Sell'}</span><span class="what"><b>${esc(o.label)}</b><small>${inr(o.qty, 0)} at ${rs(o.price)}<em> · ${why(o)}</em></small></span><span class="why">${why(o)}</span><span class="res"><b>${o.net === null ? '' : pl(o.net)}</b><small>${date(o.at)}, ${time(o.at)}</small></span></li>`).join('')}</ul>`
         : `<div class="empty">No trades yet. ${on ? 'The first buy and its sale appear here by themselves.' : 'Turn the AI Trader on to start.'}</div>`);
-      put('hSkills', `Claude uses ${c.skills.length} <a class="link" href="/app/skills">${c.skills.length === 1 ? 'skill' : 'skills'}</a> for its reviews. By itself the trader buys only stocks under ${rs(c.max_price)}. It buys and sells without asking you, and passes when no setup is good enough.`);
+      put('hSkills', `Claude uses ${c.skills.length} <a class="link" href="/app/skills">${c.skills.length === 1 ? 'skill' : 'skills'}</a> for its reviews. ${c.full_wallet ? 'The trader puts the whole wallet in one stock at a time.' : `By itself the trader buys only stocks under ${rs(c.max_price)}.`} It buys and sells without asking you, and passes when no setup is good enough.`);
       put('hAllow', !s.blocked && a.zerodha.connected && !a.zerodha.orders_allowed
         ? a.zerodha.developer.configured
           ? '<div class="banner bad"><span><b>Log in with Zerodha developer.</b> Zerodha ends this login every morning. The AI Trader cannot buy without it.</span><button type="button" class="btn small main" id="hAllowBtn">Log in</button></div>'

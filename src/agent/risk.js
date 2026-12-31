@@ -9,10 +9,11 @@ const { charges, r2 } = require('./fees');
 const DEFAULTS = {
   buy_rule: 'mix', // 'mix': strength and upward breakouts together; 'mixshort': downward breakouts too, sold short; 'strength': buy the strongest rising stock over min_strength; 'breakout': the first close beyond the opening range, up or down, with its own stop and target; 'claude': Claude picks one setup or none
   min_strength: 65,
-  prefer: 'cheap', // of the stocks over min_strength: the lowest price first, in many shares; 'strong': the highest strength first
-  max_price: 300, // rupees: by itself it buys only stocks under this price. The Buy button on the Board is the user's own pick
-  risk_pct: 1, // of equity, per trade
-  daily_loss_pct: 2,
+  full_wallet: true, // the whole wallet in one stock at a time, bounded by the loss limits alone; false: shared out by max_open and risk_pct
+  prefer: 'strong', // of the stocks over min_strength: the lowest price first, in many shares; 'strong': the highest strength first
+  max_price: 100000, // rupees: by itself it buys only stocks under this price. The Buy button on the Board is the user's own pick
+  risk_pct: 1, // of equity, per trade, when the wallet is shared out
+  daily_loss_pct: 4, // room for one full-wallet trade that ends at a 3% stop
   weekly_loss_pct: 5,
   retrade: true, // a stock that was sold may be bought again the same day, on a new signal
   max_trades: 10, // a day
@@ -65,17 +66,20 @@ function marginExample(cfg, day, equity = 10000) {
   return { qty, value: r2(qty * t.entry), gain, loss, rr, problem };
 }
 
+/** What one share takes from the wallet: no leverage, and room for the charges. With the full wallet a ₹500 share fits ₹500; the few paise of charges come out of the intraday margin. */
+const unitCost = (t, cfg) => (cfg.full_wallet && t.kind === 'stock' ? t.entry : t.entry * (1 + SLIPPAGE[t.kind]) * 1.002);
+
 /**
  * t: { kind: stock|option, dir, entry, stop, target, lot }. equity and cash in rupees.
  * The largest quantity whose full loss at the stop fits the budget and whose price fits one share of the wallet
  * (equity / slots), or 0. With prefer 'strong' a single unit may cost more than that share, if the cash is there.
  */
 function size(t, { equity, cash, cfg, day }) {
-  const budget = (equity * cfg.risk_pct) / 100;
+  const budget = (equity * (cfg.budget_pct ?? riskPct(cfg))) / 100;
   const lot = t.lot || 1;
   const perUnit = Math.abs(t.entry - t.stop);
   if (!(perUnit > 0) || !(t.entry > 0)) return { qty: 0, budget };
-  const unit = t.entry * (1 + SLIPPAGE[t.kind]) * 1.002; // no leverage; room for the charges
+  const unit = unitCost(t, cfg);
   const affordable = Math.min(cash, Math.max(equity / slots(cfg, equity), cfg.prefer === 'strong' ? unit * lot : 0)) / unit;
   let lots = Math.max(0, Math.floor(Math.min(budget / perUnit, affordable) / lot));
   while (lots > 0 && outcome(t.kind, t.dir, lots * lot, t.entry, t.stop, t.target, day).loss > budget) lots--;
@@ -122,7 +126,7 @@ function evaluate(t, s, quote) {
   const dayLimit = (s.dayStartEquity * cfg.daily_loss_pct) / 100;
   const weekLimit = (s.weekStartEquity * cfg.weekly_loss_pct) / 100;
   const fit = withinRoom(cfg, s.equity, dayLimit + (s.dayWorst ?? s.dayPnl), weekLimit + (s.weekWorst ?? s.weekPnl));
-  const { qty, budget } = sane ? size(priced, { ...s, cfg: fit }) : { qty: 0, budget: (s.equity * cfg.risk_pct) / 100 };
+  const { qty, budget } = sane ? size(priced, { ...s, cfg: fit }) : { qty: 0, budget: (s.equity * riskPct(cfg)) / 100 };
   const lot = t.lot || 1;
   const one = sane ? outcome(t.kind, t.dir, lot, entry, t.stop, t.target, s.day) : { loss: 0, gain: 0 };
   check('Fits the risk budget', qty > 0, qty ? `${qty} for ${rs(budget)} of risk` : `${t.kind === 'option' ? `One lot of ${lot}` : 'One share'} costs ${rs(entry * lot)} and risks ${rs(one.loss)}; the budget is ${rs(budget)} and cash ${rs(s.cash)}`);
@@ -141,13 +145,16 @@ function evaluate(t, s, quote) {
  * How many stocks to hold at once with this wallet: 4 at ₹500, 5 at ₹1,000, 7 from ₹1,800, never over the user's
  * max_open. More slots in a small wallet leave each too little for even one share, and so fewer trades.
  */
-const slots = (cfg, equity) => Math.min(cfg.max_open || 1, equity < 400 ? 3 : 4 + Math.floor(equity / 600));
+const slots = (cfg, equity) => cfg.full_wallet ? 1 : Math.min(cfg.max_open || 1, equity < 400 ? 3 : 4 + Math.floor(equity / 600));
+
+/** The most one trade may lose, in % of the wallet. */
+const riskPct = cfg => (cfg.full_wallet ? cfg.daily_loss_pct : cfg.risk_pct);
 
 /**
  * cfg for one more trade: its risk also has to fit what is left under the daily and weekly loss limits if every open
  * stop is hit, so little room means fewer shares and not no trade. dayRoom and weekRoom in rupees.
  */
-const withinRoom = (cfg, equity, dayRoom, weekRoom) => (equity > 0 ? { ...cfg, risk_pct: Math.min(cfg.risk_pct, (Math.max(0, Math.min(dayRoom, weekRoom)) / equity) * 100) } : cfg);
+const withinRoom = (cfg, equity, dayRoom, weekRoom) => (equity > 0 ? { ...cfg, budget_pct: Math.min(riskPct(cfg), (Math.max(0, Math.min(dayRoom, weekRoom)) / equity) * 100) } : cfg);
 
 /** Whether the trader may buy at this price by itself. */
 const underLimit = (price, cfg) => price < cfg.max_price;
@@ -155,10 +162,10 @@ const underLimit = (price, cfg) => price < cfg.max_price;
 /** The smallest wallet that can buy one share of t within the risk budget. */
 function walletFor(t, cfg, day) {
   const { loss } = outcome(t.kind, t.dir, 1, t.entry, t.stop, t.target, day);
-  const unit = t.entry * (1 + SLIPPAGE[t.kind]) * 1.002;
+  const unit = unitCost(t, cfg);
   let n = 1;
-  if (cfg.prefer !== 'strong') while (n < cfg.max_open && slots(cfg, unit * n) > n) n++;
-  return Math.ceil(Math.max((loss * 100) / cfg.risk_pct, unit * n));
+  if (!cfg.full_wallet && cfg.prefer !== 'strong') while (n < cfg.max_open && slots(cfg, unit * n) > n) n++;
+  return Math.ceil(Math.max((loss * 100) / riskPct(cfg), unit * n));
 }
 
-module.exports = { slots, withinRoom, walletFor, underLimit, ownExits, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };
+module.exports = { riskPct, slots, withinRoom, walletFor, underLimit, ownExits, DEFAULTS, LIMITS, SLIPPAGE, evaluate, size, outcome, withMargins, marginExample };

@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getMarketStatus, getISTParts, NSE_HOLIDAYS } = require('../market/hours');
 const { findSignals, findStrong, strongBuy, FIRST_ENTRY, LAST_ENTRY } = require('./signals');
-const { evaluate, outcome, size, slots, walletFor, underLimit, ownExits, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
+const { evaluate, outcome, size, slots, riskPct, walletFor, underLimit, ownExits, withMargins, marginExample, DEFAULTS, LIMITS } = require('./risk');
 const { KiteConnect } = require('../zerodha/kite-connect');
 const { ZerodhaBroker, readQuote, result, toTick, ENTRY_LIMIT } = require('./broker');
 const { AgentStore } = require('./store');
@@ -23,7 +23,7 @@ const claude = require('./claude');
 const { ClaudeLogin } = require('./claude-login');
 const { Skills } = require('../skills');
 
-const SETTINGS = { enabled: false, killed: false, real_money: false, stocks: true, options: false, model: 'claude-opus-5-6', min_confidence: 60, skills: [], limits_v: 3, ...DEFAULTS };
+const SETTINGS = { enabled: false, killed: false, real_money: false, stocks: true, options: false, model: 'claude-opus-5-6', min_confidence: 60, skills: [], limits_v: 4, ...DEFAULTS };
 const TICK_MS = 5000;
 const WATCH_MS = 2000; // while a position is open
 const FLAT_BY = 15 * 60 + 15;
@@ -86,6 +86,13 @@ class TradingAgent {
       Object.assign(saved, more, { limits_v: 3 });
       service.store.setSetting('agent', saved);
       if (Object.keys(more).length) this.store.event('SETTINGS', 'For more trades a day: it buys breakouts as well as rising stocks, holds up to 7 stocks and takes fewer shares when little is left under the loss limit', more);
+    }
+    // once: the owner asked for the most stock the wallet can buy, whatever the share price
+    if (Object.keys(saved).length && saved.limits_v < 4) {
+      const more = { full_wallet: true, prefer: 'strong', max_price: DEFAULTS.max_price, daily_loss_pct: Math.max(saved.daily_loss_pct || 0, DEFAULTS.daily_loss_pct) };
+      Object.assign(saved, more, { limits_v: 4 });
+      service.store.setSetting('agent', saved);
+      this.store.event('SETTINGS', `It now puts the whole wallet in one stock at a time, the strongest first, at any share price the wallet can pay. The daily loss limit is ${more.daily_loss_pct}%, so that one such trade fits`, more);
     }
     // switched on in the days of paper money is not switched on for real money
     this.settings = { ...SETTINGS, ...saved, options: false, enabled: Boolean(saved.enabled && saved.real_money) };
@@ -536,7 +543,7 @@ class TradingAgent {
     if (s.minute > LAST_ENTRY) return say('No new trades after 14:45');
     if (s.tradesToday >= s.cfg.max_trades) return say(`Done for today: ${s.tradesToday} of ${s.cfg.max_trades} trades used`);
     if (s.lossesInRow >= s.cfg.max_losses) return say(`Stopped for today after ${s.lossesInRow} losses in a row`);
-    if (s.openPositions >= slots(s.cfg, s.equity)) return say(`It holds ${s.openPositions} of ${slots(s.cfg, s.equity)} stocks, so it buys again after a sale`);
+    if (s.openPositions >= slots(s.cfg, s.equity)) return say(`It holds ${s.cfg.full_wallet ? 'one stock with the whole wallet' : `${s.openPositions} of ${slots(s.cfg, s.equity)} stocks`}, so it buys again after a sale`);
     const bar = Math.floor(this.now() / 300000) * 300; // the candle now forming
     if (bar === this.lastBar || this.now() / 1000 < bar + CANDLE_WAIT) return undefined;
     this.lastBar = bar;
@@ -840,7 +847,7 @@ class TradingAgent {
       account: { capital: start, equity: a.equity, cash: a.cash, realised: a.realised, unrealised: a.unrealised, day: a.dayPnl, week: a.weekPnl, trades_today: a.tradesToday, losses_in_row: a.lossesInRow },
       today: this.today(a),
       stats: { closed: closed.length, win_rate: closed.length ? Math.round((wins.length / closed.length) * 1000) / 10 : null, profit_factor: lost > 0 ? r2(sum(wins, 'net') / lost) : null, charges: sum(closed, 'charges'), expectancy: closed.length ? r2(a.realised / closed.length) : null, drawdown: r2(drawdown), curve },
-      limits: { risk: r2((a.equity * this.settings.risk_pct) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
+      limits: { risk: r2((a.equity * riskPct(this.settings)) / 100), day: r2((a.dayStartEquity * this.settings.daily_loss_pct) / 100), week: r2((a.weekStartEquity * this.settings.weekly_loss_pct) / 100) },
       open: a.open.map(t => ({ ...t, pnl: this.unrealised(t), selling: this.closing.has(this.exitOrder(t)?.id) })), orders: this.orders(), settings: this.settings, margin_example: marginExample(this.settings, day, a.equity), models: claude.MODELS, ranges: LIMITS,
     };
   }
@@ -860,7 +867,7 @@ class TradingAgent {
       this.blocked, !this.blocked && !cfg.enabled && 'The AI Trader is switched off', cfg.killed && 'The emergency stop is on', this.impossible()?.replace(/\.$/, ''),
       !s.live && 'Zerodha is not logged in', s.live && !this.ordersAllowed && 'Zerodha does not take orders yet: the developer login is missing',
       !s.marketOpen ? 'The market is closed' : s.minute < FIRST_ENTRY ? 'Buying starts at 09:30' : s.minute > LAST_ENTRY && 'No new buys after 14:45',
-      s.openPositions >= slots(cfg, s.equity) && `It holds ${s.openPositions} of ${slots(cfg, s.equity)} stocks, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
+      s.openPositions >= slots(cfg, s.equity) && `It holds ${cfg.full_wallet ? 'one stock with the whole wallet' : `${s.openPositions} of ${slots(cfg, s.equity)} stocks`}, so it buys again after a sale`, this.pending().length > 0 && 'It waits for Zerodha to confirm an order',
       s.tradesToday >= cfg.max_trades && `Today’s ${cfg.max_trades} trades are used up`, s.lossesInRow >= cfg.max_losses && `It stops after ${cfg.max_losses} losses in a row`,
       -s.dayPnl >= dayLimit && s.dayPnl < 0 && 'The daily loss limit is reached', -s.weekPnl >= weekLimit && s.weekPnl < 0 && 'The weekly loss limit is reached',
     ].filter(Boolean);
@@ -941,9 +948,9 @@ class TradingAgent {
     const strong = list.filter(x => x.score > cfg.min_strength);
     const count = re => strong.filter(x => x.why.some(y => re.test(y))).length;
     const parts = [[count(/^Over your price limit/), `not under ${rs(cfg.max_price)}`], [count(/^Too expensive/), 'too expensive'], [count(/^Not enough free/), 'waiting for free money'], [count(/^You hold/), 'held now'], [strong.filter(x => x.why.includes('Already traded today')).length, 'already traded today']].filter(([k]) => k);
-    const each = cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` Each of up to ${slots(cfg, s.equity)} stocks gets about ${rs(s.equity / slots(cfg, s.equity))} of your ${rs(s.equity)}, so a share must cost less than that.` : '';
+    const each = !cfg.full_wallet && cfg.prefer === 'cheap' && cfg.max_open > 1 ? ` Each of up to ${slots(cfg, s.equity)} stocks gets about ${rs(s.equity / slots(cfg, s.equity))} of your ${rs(s.equity)}, so a share must cost less than that.` : '';
     const why_none = !strong.length ? `No rising stock is over strength ${cfg.min_strength} now.` : `${strong.length} rising stock${strong.length === 1 ? ' is' : 's are'} over strength ${cfg.min_strength}: ${parts.map(p => p.join(' ')).join(', ') || 'none fits your limits'}.${count(/^Too expensive/) ? each : ''}`;
-    return { why_none, rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, max_price: cfg.max_price, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: slots(cfg, s.equity), waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
+    return { why_none, rule: cfg.buy_rule, prefer: cfg.prefer, min: cfg.min_strength, max_price: cfg.max_price, full_wallet: cfg.full_wallet, wallet: s.equity, free: Math.max(0, s.cash), held: s.openPositions, max_open: slots(cfg, s.equity), waiting, next: list.find(x => !x.why.length) || null, list, over: over.length, falling: stocks.filter(r => r.bias === 'bearish' && r.score > cfg.min_strength).length, updated: this.radar.updatedAt || null };
   }
 
   history() {
@@ -1092,6 +1099,10 @@ class TradingAgent {
     if ('retrade' in body) {
       if (![true, false, 'true', 'false'].includes(body.retrade)) throw bad('Choose whether to buy the same stock again');
       next.retrade = String(body.retrade) === 'true';
+    }
+    if ('full_wallet' in body) {
+      if (![true, false, 'true', 'false'].includes(body.full_wallet)) throw bad('Choose the whole wallet or a shared one');
+      next.full_wallet = String(body.full_wallet) === 'true';
     }
     if ('prefer' in body) {
       if (!['cheap', 'strong'].includes(body.prefer)) throw bad('Choose the cheapest or the strongest first');
